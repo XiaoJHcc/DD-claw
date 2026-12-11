@@ -38,7 +38,7 @@
 
 ## 数据语义
 
-**直播场次与时间轴。** `live_sessions` 的主键是 `(room_id, live_time)`，这就是「一场直播」的身份。时间轴起点取 `live_time`（平台给的真实开播；异常时钟回退 `first_seen`），所以服务停机期间开播、重启后才观测到的场次不会从启动时刻才开始。`title_change` 在 `live_segments` 里切一段，段索引同样是 `(room_id, live_time)`。
+**直播场次与时间轴。** `live_sessions` 的主键是 `(room_id, live_time)`，这就是「一场直播」的身份。时间轴起点取 `live_time`（平台给的真实开播；异常时钟回退 `first_seen`），所以服务停机期间开播、重启后才观测到的场次不会从启动时刻才开始。`title_change` 在 `live_segments` 里切一段，段索引同样是 `(room_id, live_time)`。同一场被标结束后恢复时，末段标题与分区不变就直接接回原段，不因单轮离线抖动留下切口；内容变化才另开段。旧库中的这类冗余碎段由一次性迁移归并。
 
 终点只认观测事实：在线轮询中观测到下播 → `end_seen`（`closed_at` 同时写入），时间轴 `endTs` 只取它；停机/崩溃/断轮询期间结束 → 只写 `closed_at`，**不写 `end_seen`、也不推后 `last_seen`**，API 返回 `endTs=null` + `live=false` + `lastLiveTs`（最后一次确认在播），前端从 `lastLiveTs` 起画散尾，不把停机时刻或发现时刻写成下播时间；仍在播 → `endTs=null` + `live=true`。旧版 `endSession` 没有 `end_seen` 列、但会收尾开口段，所以「`end_seen` 为空 + 末段已闭合」的场次仍按最后一次观测当终点，不整段退回未知。`last_seen` 是在播期间每轮刷新的「最后一次确认在播」，只用于在播鲜度判断与未知下播的收口，不再被 `endSession` 推成重启时刻。重启首轮发现的 `live_end` 带 `endObserved=false`，pipeline 据此走未观测分支。
 
@@ -99,6 +99,7 @@
 | `push_rules.uids → scope` 整表重建 | 规则泛化成「主体引用列表」；必须早于规则搬家，否则搬进旧形状 |
 | 旧图文规则搬家成「分类 + 推送规则」后 DROP 原表 | 判定口径上移进分类、推送并入统一规则表 |
 | 三张账号表删 `rule_ids` | 范围反向勾选退役，scope 成为唯一信源 |
+| 同场同内容的相邻 `live_segments` 归并 | 清理旧版把单轮状态抖动写成切断的冗余分段；标题或分区不同的段保持不动 |
 
 一次性闸门存 settings，**幂等靠闸门 + 搬家条件本身也不再成立**双保险。备份还原回旧 schema 的库能再次迁移，这是刻意保留的性质。
 

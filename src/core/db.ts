@@ -326,6 +326,9 @@ const POST_RULE_SCOPE_MIGRATION_KEY = 'migrated_post_rule_scopes_v1';
 /** 开播动态（LIVE_RCMD）彻底舍弃、清理旧库残留行的一次性闸门（见 Db.dropLiveRcmdPosts） */
 const LIVE_RCMD_DROP_KEY = 'migrated_drop_live_rcmd_posts_v1';
 
+/** 同场同内容分段归并的一次性闸门（见 Db.migrateContinuousLiveSegments） */
+const CONTINUOUS_SEGMENTS_MIGRATION_KEY = 'migrated_continuous_live_segments_v1';
+
 /** listTimeline 在播判定：last_seen 超过该秒数未刷新 = 已下播（崩溃/停机错过 live_end 的兜底）。
  *  轮询间隔可配到 1 小时，scheduleInfo 会按「2 × 轮询间隔 + 60s」放宽，这里只是下限。 */
 const TIMELINE_LIVE_STALE_S = 600;
@@ -387,6 +390,16 @@ export interface LiveSegmentRow {
 }
 
 /** 时间轴（/api/schedule）组装的段形状 */
+interface LiveSegmentContent {
+  title: string;
+  areaName: string;
+  parentAreaName: string;
+}
+
+function sameLiveSegmentContent(a: LiveSegmentContent, b: LiveSegmentContent): boolean {
+  return a.title === b.title && a.areaName === b.areaName && a.parentAreaName === b.parentAreaName;
+}
+
 export interface TimelineSegment {
   startTs: number;
   endTs: number | null;
@@ -638,6 +651,7 @@ export class Db {
     this.migratePostRulesToCategories();
     this.migrateAccountRuleIdsDrop();
     this.migrateProviderIds();
+    this.migrateContinuousLiveSegments();
     log.info(`数据库就绪: ${path}`);
   }
 
@@ -1181,7 +1195,7 @@ export class Db {
       return;
     }
     // 同一 live_time 再次开播：此前若是「未观测到结束」的关闭，开口段仍在，续上即可；
-    // 若是观测到下播后关闭，旧段已收尾，这里补开一段（不覆盖历史）。
+    // 若已收尾，同内容直接接回末段；标题或分区变化才另开一段。
     const existing = this.db
       .prepare('SELECT closed_at FROM live_sessions WHERE room_id = ? AND live_time = ?')
       .get(p.roomId, p.liveTime) as { closed_at: number | null } | undefined;
@@ -1197,7 +1211,23 @@ export class Db {
       const open = this.db
         .prepare('SELECT 1 FROM live_segments WHERE room_id = ? AND live_time = ? AND end_ts IS NULL')
         .get(p.roomId, p.liveTime);
-      if (!open) this.insertSessionSegment(p, t, t);
+      if (open) return;
+      const latest = this.db
+        .prepare(
+          `SELECT * FROM live_segments WHERE room_id = ? AND live_time = ?
+           ORDER BY start_ts DESC, id DESC LIMIT 1`,
+        )
+        .get(p.roomId, p.liveTime) as LiveSegmentRow | undefined;
+      if (latest && sameLiveSegmentContent(
+        { title: latest.title, areaName: latest.area_name ?? '', parentAreaName: latest.parent_area_name ?? '' },
+        p,
+      )) {
+        this.db
+          .prepare('UPDATE live_segments SET end_ts = NULL, keyframe = COALESCE(?, keyframe) WHERE id = ?')
+          .run(p.keyframe ?? null, latest.id);
+      } else {
+        this.insertSessionSegment(p, t, t);
+      }
     });
   }
 
@@ -1214,6 +1244,36 @@ export class Db {
       )
       .run(p.roomId, p.liveTime, startTs, p.title, p.areaName, p.parentAreaName,
         p.keyframe ?? null, createdAt);
+  }
+
+  private migrateContinuousLiveSegments(): void {
+    if (this.getSetting(CONTINUOUS_SEGMENTS_MIGRATION_KEY)) return;
+    let merged = 0;
+    this.transaction(() => {
+      const rows = this.db
+        .prepare('SELECT * FROM live_segments ORDER BY room_id, live_time, start_ts, id')
+        .all() as LiveSegmentRow[];
+      let prev: LiveSegmentRow | undefined;
+      for (const row of rows) {
+        const continuous = prev && prev.room_id === row.room_id && prev.live_time === row.live_time
+          && sameLiveSegmentContent(
+            { title: prev.title, areaName: prev.area_name ?? '', parentAreaName: prev.parent_area_name ?? '' },
+            { title: row.title, areaName: row.area_name ?? '', parentAreaName: row.parent_area_name ?? '' },
+          );
+        if (prev && continuous) {
+          this.db
+            .prepare('UPDATE live_segments SET end_ts = ?, keyframe = COALESCE(?, keyframe) WHERE id = ?')
+            .run(row.end_ts, row.keyframe, prev.id);
+          this.db.prepare('DELETE FROM live_segments WHERE id = ?').run(row.id);
+          prev = { ...prev, end_ts: row.end_ts, keyframe: row.keyframe ?? prev.keyframe };
+          merged++;
+        } else {
+          prev = row;
+        }
+      }
+      this.setSetting(CONTINUOUS_SEGMENTS_MIGRATION_KEY, '1');
+    });
+    if (merged > 0) log.info(`同场同内容分段归并完成：合并 ${merged} 条冗余分段`);
   }
 
   /** 在播场次的存活打点（live-status source 每轮随 saveRoomStates 调）：刷 last_seen + 非空 keyframe 覆盖。

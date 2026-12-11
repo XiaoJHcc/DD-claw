@@ -137,7 +137,7 @@ function schedTextShadowOf(uid) { var hs = schedHSOf(uid); return '0 0 3px hsl('
 function schedDividerOf(uid) { var hs = schedHSOf(uid); return 'hsl(' + hs.h + ',' + hs.s + '%,55%)'; }
 /** 段间竖分割线（标题/分区切换边界）并入条背景层：每层 = L% 处 1px 竖线渐变。
  *  画在 ::before 背景里随 border-radius 裁切——落在条圆角边缘的分界线不伸出颜色区域，
- *  在播条随 mask 一起散尾。与文字层分离，文字保持可向右溢出（设计），互不影响 */
+ *  在播条随 mask 一起散尾。文字按各自分段裁切，不越过色条边界 */
 function schedDividerLayers(bar) {
   var gspan = bar.end - bar.start;
   var color = schedDividerOf(bar.uid);
@@ -893,7 +893,7 @@ function schedExpandDay(el) {
   }, 320);
 }
 
-function schedBarKey(bar) { return bar.rid + ':' + bar.lt; }
+function schedBarKey(bar) { return bar.rid + ':' + bar.lt + ':' + bar.parts[0].si; }
 
 /** 单场视觉组完整 HTML：外层 .sched-seg 是一个完整圆角矩形（背景在 ::before，--bar-bg 注入），
  * 内层 .sched-part 按段划分，只负责文字，不背背景（段间竖分割线并入 ::before 背景层，
@@ -1027,9 +1027,11 @@ function reconcileSchedLanes(lanesEl, now, winStart, span, lanes) {
   var laneCount = Math.max(10, lanes.length);
   var existing = {};
   var oldBars = lanesEl.querySelectorAll('.sched-seg');
-  for (var i = 0; i < oldBars.length; i++) existing[oldBars[i].getAttribute('data-k')] = oldBars[i];
+  for (var i = 0; i < oldBars.length; i++) {
+    var oldKey = oldBars[i].getAttribute('data-k');
+    (existing[oldKey] || (existing[oldKey] = [])).push(oldBars[i]);
+  }
   var laneEls = lanesEl.querySelectorAll('.sched-lane');
-  var used = {};
   for (var L = 0; L < laneCount; L++) {
     var laneEl = laneEls[L];
     if (!laneEl) {
@@ -1050,15 +1052,13 @@ function reconcileSchedLanes(lanesEl, now, winStart, span, lanes) {
     for (var k2 = 0; k2 < bars.length; k2++) {
       var bar = bars[k2];
       var key = schedBarKey(bar);
-      var segEl = existing[key] && !used[key] ? existing[key] : null;
+      var segEl = existing[key] && existing[key].length ? existing[key].shift() : null;
       if (segEl) {
-        used[key] = true;
         schedApplyGroup(segEl, bar, now, winStart, span);
       } else {
         var tmp = document.createElement('div');
         tmp.innerHTML = schedGroupHtml(bar, now, winStart, span);
         segEl = tmp.firstChild;
-        used[key] = true;
       }
       var anchor = prevBar ? prevBar.nextElementSibling : laneEl.firstElementChild;
       if (segEl !== anchor) laneEl.insertBefore(segEl, anchor);
@@ -1071,7 +1071,10 @@ function reconcileSchedLanes(lanesEl, now, winStart, span, lanes) {
   }
   // 删掉未被复用的条
   for (var key2 in existing) {
-    if (!used[key2] && existing[key2].parentNode) existing[key2].parentNode.removeChild(existing[key2]);
+    for (var b2 = 0; b2 < existing[key2].length; b2++) {
+      var oldBar = existing[key2][b2];
+      if (oldBar.parentNode) oldBar.parentNode.removeChild(oldBar);
+    }
   }
   return laneCount;
 }

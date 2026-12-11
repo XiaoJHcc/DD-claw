@@ -163,6 +163,39 @@ test('返回缺 key = 未开播，不影响其他主播的状态', async (t) => 
   assert.equal(states.has('3'), false, '缺失且无历史的 uid 不落状态');
 });
 
+test('全部在播房间同时离线：首轮保留，下一轮恢复则不切段', async (t) => {
+  const all = new Map([['1', room('1')], ['2', room('2')], ['3', room('3')]]);
+  const statuses = new Map(all);
+  const h = harness(['1', '2', '3'], async () => statuses);
+  t.after(h.cleanup);
+
+  await h.src.pollOnce();
+  h.signals.length = 0;
+  statuses.clear();
+  await h.src.pollOnce();
+  assert.equal(h.signals.length, 0, '第一次全体离线只挂起确认，不产 live_end');
+  assert.deepEqual([...h.db.loadRoomStates().values()].map((s) => s.isLive), [true, true, true]);
+
+  for (const [uid, status] of all) statuses.set(uid, status);
+  await h.src.pollOnce();
+  assert.equal(h.signals.length, 0, '下一轮同场恢复不产生切断或重复开播');
+});
+
+test('全部在播房间连续两轮离线：第二轮才确认下播', async (t) => {
+  const statuses = new Map([['1', room('1')], ['2', room('2')]]);
+  const h = harness(['1', '2'], async () => statuses);
+  t.after(h.cleanup);
+
+  await h.src.pollOnce();
+  h.signals.length = 0;
+  statuses.clear();
+  await h.src.pollOnce();
+  assert.equal(h.signals.length, 0);
+  await h.src.pollOnce();
+  assert.deepEqual(h.signals.map((s) => s.kind), ['live_end', 'live_end']);
+  assert.deepEqual([...h.db.loadRoomStates().values()].map((s) => s.isLive), [false, false]);
+});
+
 test('状态写入是批量的（一轮一次事务）', async (t) => {
   const uids = ['1', '2', '3'];
   const all = new Map(uids.map((u) => [u, room(u)]));

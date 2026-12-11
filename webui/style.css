@@ -925,8 +925,7 @@ input:disabled{opacity:.5;background:var(--fill)}
    圆角矩形（.sched-seg），内部分段 .sched-part 只负责文字；段间竖分割线（标题/分区
    切换边界）并入 ::before 背景层（每层 = 1px 竖线渐变），随 border-radius 裁切——
    落在条圆角边缘的分界线不伸出颜色区域。
-   字层绝对定位居中，文字允许向右溢出条范围（z-index:1 画在后续条背景之上）；
-   红线上层（z-index:2）仍盖住文字。
+   字层绝对定位居中，按各自分段裁切，不越过色条边界；红线上层（z-index:2）仍盖住文字。
    条纯实色（2026-09-03 决策：光泽与阴影全部去掉）。
    背景画在 ::before 上（--bar-bg 由 JS 内联注入 = 分割线层 + 实色）；在播条与未知下播条
    的齐头散尾用 ::before 的 mask（--fade 由 JS 注入）整体淡出——尾端不漏矩形硬边，
@@ -941,15 +940,15 @@ input:disabled{opacity:.5;background:var(--fill)}
 /* 散尾条（在播 / 未知下播）：mask 整体淡出（--fade 由 JS 注入）；右端直角（散尾收边不收圆角） */
 .sched-seg.is-fade:before{border-radius:var(--r-md) 0 0 var(--r-md);
   -webkit-mask-image:var(--fade);mask-image:var(--fade)}
-.sched-part{position:absolute;top:0;bottom:0}
-.sched-part-one{position:absolute;left:6px;top:0;bottom:0;display:flex;align-items:center;
-  white-space:nowrap;text-shadow:var(--text-shadow);opacity:0;transition:opacity .28s ease;
+.sched-part{position:absolute;top:0;bottom:0;overflow:hidden}
+.sched-part-one{position:absolute;left:6px;right:6px;top:0;bottom:0;display:flex;align-items:center;
+  white-space:nowrap;overflow:hidden;text-shadow:var(--text-shadow);opacity:0;transition:opacity .28s ease;
   z-index:1}
-.sched-part-two{position:absolute;left:6px;top:0;bottom:0;display:flex;flex-direction:column;
-  align-items:flex-start;justify-content:center;text-shadow:var(--text-shadow);
+.sched-part-two{position:absolute;left:6px;right:6px;top:0;bottom:0;display:flex;flex-direction:column;
+  align-items:flex-start;justify-content:center;overflow:hidden;text-shadow:var(--text-shadow);
   opacity:1;transition:opacity .28s ease;z-index:1}
-.sched-part-name{font-weight:600;white-space:nowrap}
-.sched-part-title{white-space:nowrap;opacity:.92}
+.sched-part-name{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;font-weight:600;white-space:nowrap}
+.sched-part-title{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.92}
 /* center：双行字（首段主播名 + 标题，后续段标题仍在第二行），实色不透明 */
 .sched-day.center .sched-part-one{opacity:0}
 .sched-day.center .sched-part-two{opacity:1}

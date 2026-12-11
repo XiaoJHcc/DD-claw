@@ -591,7 +591,7 @@ test('endSession 未观测下播：只封口不伪造 end_seen；同场 live_sta
     .get() as { c: number };
   assert.equal(openAfter.c, 0);
 
-  // 观测下播后同一 live_time 再次出现：恢复在播并补开新段（不覆盖历史）
+  // 观测下播后同一 live_time 以不同标题再次出现：恢复在播并补开内容分段
   db.recordSession(session({ liveTime: 300, title: '再续' }));
   const reopened = raw
     .prepare('SELECT closed_at, end_seen FROM live_sessions WHERE live_time = 300')
@@ -601,6 +601,63 @@ test('endSession 未观测下播：只封口不伪造 end_seen；同场 live_sta
     .prepare('SELECT COUNT(*) AS c FROM live_segments WHERE live_time = 300')
     .get() as { c: number };
   assert.equal(segs2.c, 2, '观测下播后的同场恢复补开一段');
+});
+
+test('同场恢复：标题分区不变接回原段，内容变化才开新段', (t) => {
+  const db = new Db(':memory:');
+  t.after(() => db.close());
+  const segs = () => db.raw
+    .prepare('SELECT title, area_name, end_ts FROM live_segments ORDER BY start_ts, id')
+    .all() as Array<{ title: string; area_name: string; end_ts: number | null }>;
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  db.recordSession(session({ liveTime: 300 }));
+  db.endSession('r1', nowSec + 10);
+  db.recordSession(session({ liveTime: 300 }));
+  assert.equal(segs().length, 1, '同场同内容恢复不新增分段');
+  assert.equal(segs()[0]!.end_ts, null, '原段重新开口');
+
+  db.endSession('r1', nowSec + 20);
+  db.recordSession(session({ liveTime: 300, title: '唱歌', areaName: '虚拟Singer', parentAreaName: '虚拟主播' }));
+  assert.equal(segs().length, 2, '标题或分区变化开新段');
+
+  db.endSession('r1', nowSec + 30);
+  db.recordSession(session({ liveTime: 300, title: '唱歌', areaName: '虚拟Singer', parentAreaName: '虚拟主播' }));
+  assert.equal(segs().length, 2, '变化后的同内容再次恢复仍接回原段');
+});
+
+test('同场同内容旧分段一次性归并，重复打开幂等', (t) => {
+  let db: Db | undefined;
+  const path = join(tmpdir_(t, () => db?.close()), 'tl-merge.db');
+  db = new Db(path);
+  db.recordSession(session({ liveTime: 300 }));
+  db.raw.prepare('DELETE FROM live_segments').run();
+  const insert = db.raw.prepare(
+    `INSERT INTO live_segments
+      (room_id, live_time, start_ts, end_ts, title, area_name, parent_area_name, keyframe, created_at)
+     VALUES ('r1', 300, ?, ?, ?, ?, '电子竞技', NULL, 1)`,
+  );
+  insert.run(100, 200, '打游戏', '网游');
+  insert.run(300, 400, '打游戏', '网游');
+  insert.run(500, 600, '唱歌', '虚拟Singer');
+  insert.run(700, 800, '唱歌', '虚拟Singer');
+  insert.run(900, 950, '唱歌', '虚拟Singer');
+  insert.run(1000, null, '唱歌', '网游');
+  db.deleteSetting('migrated_continuous_live_segments_v1');
+  db.close();
+
+  db = new Db(path);
+  const segs = db.raw
+    .prepare('SELECT start_ts, end_ts, title, area_name FROM live_segments ORDER BY start_ts, id')
+    .all();
+  assert.deepEqual(segs, [
+    { start_ts: 100, end_ts: 400, title: '打游戏', area_name: '网游' },
+    { start_ts: 500, end_ts: 950, title: '唱歌', area_name: '虚拟Singer' },
+    { start_ts: 1000, end_ts: null, title: '唱歌', area_name: '网游' },
+  ]);
+  db.close();
+  db = new Db(path);
+  assert.equal((db.raw.prepare('SELECT COUNT(*) AS n FROM live_segments').get() as { n: number }).n, 3, '二次打开不重复改写');
 });
 
 test('rotateSegment：关闭开口段并开新段；场次不存在则不动', (t) => {

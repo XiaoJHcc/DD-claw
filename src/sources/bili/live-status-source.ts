@@ -36,6 +36,8 @@ export class LiveStatusSource implements Source {
   private known = new Set<string>();
   /** 启动后的第一轮轮询（bind/restore 之后）。这轮的开播是历史遗留，不是实时开播。 */
   private firstRound = true;
+  /** 上一轮全部在播房间同时离线，尚未用下一轮确认。 */
+  private pendingAllOffline = false;
   private consecutiveFailures = 0;
   private alerted = false;
   /** 本轮连续失败的起点（秒）；0 = 不在失败中。用于「持续失败超阈值再报一次」 */
@@ -110,6 +112,18 @@ export class LiveStatusSource implements Source {
       this.onPollFailure(e);
       return false;
     }
+
+    const previousLive = [...this.prev.values()].filter((s) => s.isLive).length;
+    const currentLive = [...statuses.values()].filter((s) => s.isLive).length;
+    if (!this.firstRound && previousLive >= 2 && currentLive === 0 && !this.pendingAllOffline) {
+      this.pendingAllOffline = true;
+      log.warn(
+        `本轮 ${previousLive} 个在播房间同时变为未开播（返回 ${statuses.size} 个房间），` +
+        '保留旧状态，下一轮确认',
+      );
+      return true;
+    }
+    this.pendingAllOffline = false;
 
     // known 为空 = 首次运行。整轮统一判定（而不是逐 uid），否则首轮里
     // 排在后面的 uid 会被误判成「新增订阅」。
