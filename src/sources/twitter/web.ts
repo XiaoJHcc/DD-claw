@@ -22,6 +22,7 @@ export interface WebIdsResult {
   avatarUrl: string | null;
   /** 页面 `og:title` 抠出的账号显示名（`名字 (@handle) / X` 形态）；抠不到为 null */
   authorName: string | null;
+  accountNotFound: boolean;
   bytes: number;
   ms: number;
 }
@@ -37,8 +38,9 @@ export function parseOgImage(html: string): string | null {
 }
 
 /**
- * 免登录 HTML → `og:title` 里的账号显示名。形态是 `渡瀬 結月 (@Watase_Yuzuki) / X`：
- * 贪婪匹配剥掉尾部的 `(@handle)`（显示名本身可能含括号，取最后一个）与 ` / X` 后缀。
+ * 免登录 HTML → `og:title` 里的账号显示名。形态是 `渡瀬 結月 (@Watase_Yuzuki) / X` 或
+ * `渡瀬 結月 (@Watase_Yuzuki) on X`（2026-10 起 og:title 用后者，`<title>` 仍是前者）：
+ * 贪婪匹配剥掉尾部的 `(@handle)`（显示名本身可能含括号，取最后一个）与 ` / X` / ` on X` 后缀。
  * 形态对不上（页面结构变了）返回 null——昵称缺失不影响抓取主流程。
  */
 export function parseOgTitleName(html: string): string | null {
@@ -47,7 +49,7 @@ export function parseOgTitleName(html: string): string | null {
   const content = tagM[0].match(/content="([^"]+)"/);
   if (!content) return null;
   const raw = decodeEntities(content[1]!).trim();
-  const m = raw.match(/^(.*)\s*\(@[A-Za-z0-9_]+\)(?:\s*\/\s*X)?\s*$/);
+  const m = raw.match(/^(.*)\s*\(@[A-Za-z0-9_]+\)(?:\s*(?:\/|on)\s*X)?\s*$/);
   const name = (m ? m[1]! : '').trim();
   return name || null;
 }
@@ -83,6 +85,7 @@ export async function fetchWebTweetIds(
     ids,
     avatarUrl: parseOgImage(res.text),
     authorName: parseOgTitleName(res.text),
+    accountNotFound: /doesn'?t exist|account doesn'?t exist|このアカウントは存在しません|不存在/i.test(res.text),
     bytes: res.body.length,
     ms: Date.now() - started,
   };
@@ -115,32 +118,31 @@ export async function verifyAccount(
   try {
     res = await fetchWebTweetIds(user, proxyUrl, opts);
   } catch (e) {
-    return { checked: true, ok: false, kind: 'link', message: e instanceof Error ? e.message : String(e) };
+    const message = e instanceof Error ? e.message : String(e);
+    // fetchWebTweetIds 对非 200 直接抛；404 是「账号不存在」的硬证据，不能混进「链路不通」
+    // （否则面板加错账号只会提示「未能校验」，白名单永久接受不存在的 handle）
+    if (/HTTP 404/.test(message)) {
+      return { checked: true, ok: false, kind: 'not-found', message: 'x.com 返回 404' };
+    }
+    return { checked: true, ok: false, kind: 'link', message };
   }
   if (res.ids.length > 0) {
     return { checked: true, ok: true, kind: 'ok', name: res.authorName, message: `账号存在（页面含 ${res.ids.length} 条推文）` };
   }
-  // 免登录 HTML 的 id 列表为空：用页面文案区分「账号不存在」与「页面结构变了」
-  const proxy = parseProxyUrl(proxyUrl);
-  if (!proxy) return { checked: true, ok: false, kind: 'link', message: '未配置代理' };
-  try {
-    const page = await tunnelFetch(`https://x.com/${encodeURIComponent(user)}`, proxy, {
-      timeoutMs: opts.timeoutMs ?? 15_000,
-      maxBytes: 4 * 1024 * 1024,
-    });
-    if (page.status === 404) return { checked: true, ok: false, kind: 'not-found', message: `x.com 返回 404` };
-    if (/doesn'?t exist|account doesn'?t exist|このアカウントは存在しません|不存在/i.test(page.text)) {
-      return { checked: true, ok: false, kind: 'not-found', message: 'x.com 提示该账号不存在' };
-    }
-    return {
-      checked: true,
-      ok: false,
-      kind: 'link',
-      message: `页面没抓到推文（HTTP ${page.status}）——可能是空账号，也可能是页面结构已变`,
-    };
-  } catch (e) {
-    return { checked: true, ok: false, kind: 'link', message: describeTunnelError(e) };
+  // profile 页若提供「名字 (@handle)」形态的 og:title，200 + 显示名即可证明账号存在，
+  // 同时初始化昵称；只有通用页面外壳时按链路未确认处理，不把空数据当成账号不存在。
+  if (res.authorName) {
+    return { checked: true, ok: true, kind: 'ok', name: res.authorName, message: '账号存在（profile 页 og:title）' };
   }
+  if (res.accountNotFound) {
+    return { checked: true, ok: false, kind: 'not-found', message: 'x.com 提示该账号不存在' };
+  }
+  return {
+    checked: true,
+    ok: false,
+    kind: 'link',
+    message: '页面没抓到推文（HTTP 200）——可能是空账号，也可能是页面结构已变',
+  };
 }
 
 interface SyndicationPhoto {

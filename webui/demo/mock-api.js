@@ -142,6 +142,8 @@ const store = {
   pushEnabled: true,
   llmEnabled: true,
   decisionEnabled: true,
+  searchKey: '',   // 网页搜索 key（空 = 回退到 DeepSeek 供应商）
+  apifyKey: 'demo-apify-token',
   undoHistory: clone(M.mockUndoHistory),
   chat: { mode: M.mockChat.mode, provider: M.mockChat.provider, messages: clone(M.mockChat.messages) },
   chatPending: null,   // 挂起的「等你确认」写操作（写前询问模式：确认后才回报已执行）
@@ -151,6 +153,20 @@ const store = {
   biliQrStep: 0,
   weiboQrStep: 0,
 };
+
+/** /api/search 的响应形状（与 server.ts 同一份：key 来源 + 回退供应商名） */
+function searchStatus() {
+  const ds = store.llmProviders.find(function (p) { return /deepseek/i.test(p.baseURL || ''); });
+  return {
+    key: store.searchKey
+      ? { source: 'panel', count: 1, value: store.searchKey }
+      : { source: 'unset', count: 0, value: null },
+    providerName: store.searchKey ? null : (ds ? ds.name : null),
+    apifyKey: store.apifyKey
+      ? { source: 'panel', count: 1, value: store.apifyKey }
+      : { source: 'unset', count: 0, value: null },
+  };
+}
 
 // 内容记录（analysis 区）与后端同构：results 同一分类可有多行（确定性行 + 决策行 + 模型行），
 // 每个分类恰一行 effective；primary 为各来源的主分类结论（至多一行 effective）。
@@ -1163,11 +1179,10 @@ for (const p of store.twitterPosts) {
     if (b.ruleIds !== undefined) {
       return json(400, { error: '未知字段: ruleIds（生效范围改在规则 scope 上）' });
     }
-    // 演示的 verify 显示名（真实后端从 og:title 抠出，种进 nickname）
     const demoNames = { watase_yuzuki: '渡瀬 結月', hololive_en: 'hololive English', nhk_news: 'NHKニュース' };
     const row = {
       id: ++store.xAccountSeq, screenName, nickname: demoNames[screenName] || null,
-      displayName: b.displayName ? String(b.displayName) : null,
+      displayName: b.displayName ? String(b.displayName) : (demoNames[screenName] || null),
       biliUid: b.biliUid ? String(b.biliUid) : null, enabled: b.enabled !== false,
       lastTweetId: null, lastTweetAt: null, lastOkAt: null, avatar: null,
       fetchFailSince: null, fetchError: null, createdAt: nowSec, updatedAt: nowSec,
@@ -1678,6 +1693,44 @@ for (const p of store.twitterPosts) {
   }
   if (path === '/api/llm/keys' && method === 'PUT') {
     return ok({ ok: true });
+  }
+  // ---- 网页搜索（key 与 LLM 同口径；空 = 回退到 DeepSeek 供应商）----
+  if (path === '/api/search' && method === 'GET') {
+    return ok(searchStatus());
+  }
+  if (path === '/api/search/key' && method === 'PUT') {
+    store.searchKey = String(body().value || '').trim();
+    return ok(searchStatus());
+  }
+  if (path === '/api/search/apify-key' && method === 'PUT') {
+    store.apifyKey = String(body().value || '').trim();
+    return ok(searchStatus());
+  }
+  if (path === '/api/search/accounts' && method === 'GET') {
+    const platform = q.get('platform') || '';
+    const query = (q.get('q') || '').trim().toLowerCase();
+    if (!query) return ok([]);
+    const match = function () {
+      return Array.from(arguments).some(function (v) { return String(v || '').toLowerCase().includes(query); });
+    };
+    let rows;
+    if (platform === 'twitter') {
+      if (!store.apifyKey) return json(400, { error: 'X 候选建议需要 Apify token：请先在设置页「网页搜索」填入 Apify API token' });
+      rows = store.xAccounts.filter(function (a) { return match(a.screenName, a.nickname, a.displayName); }).map(function (a) {
+        return { screenName: a.screenName, name: a.nickname, description: '', followers: 0, verified: false, provider: 'apify', exists: true };
+      });
+    } else if (platform === 'weibo') {
+      rows = store.weiboAccounts.filter(function (a) { return match(a.uid, a.nickname, a.displayName); }).map(function (a) {
+        return { uid: a.uid, nickname: a.nickname, description: '', followers: 0, verified: false, via: 'search' };
+      });
+    } else if (platform === 'bili') {
+      rows = store.biliAccounts.filter(function (a) { return match(a.uid, a.uname, a.displayName); }).map(function (a) {
+        return { uid: a.uid, uname: a.uname, sign: '', fans: 0, official: null, avatar: a.avatar || null };
+      });
+    } else {
+      return json(400, { error: '不支持的平台' });
+    }
+    return ok(rows.slice(0, 5));
   }
   if (path === '/api/llm/providers/order' && method === 'PUT') {
     const ids = body().ids || [];

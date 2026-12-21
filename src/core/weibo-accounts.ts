@@ -34,7 +34,7 @@ export interface WeiboAccount {
   uid: string;
   /** 微博昵称（抓到时回写；也可人填） */
   nickname: string | null;
-  /** 自定义显示名（卡片优先展示；留空 = 用昵称，同 X 的 displayName 语义） */
+  /** 自定义显示名（卡片优先展示；留空 = 用昵称） */
   displayName: string | null;
   /** 可选关联主播（引用 streamers.uid；仅展示、文案与主播卡第三栏混排用） */
   biliUid: string | null;
