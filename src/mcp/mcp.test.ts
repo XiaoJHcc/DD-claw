@@ -125,7 +125,7 @@ async function setup(
       test: async (req) => ({ echo: req }),
       verify: async (screenName) => (screenName.includes('ghost')
         ? { checked: true, ok: false, kind: 'not-found' as const, message: '账号不存在' }
-        : { checked: true, ok: true, kind: 'ok' as const, message: '账号存在' }),
+        : { checked: true, ok: true, kind: 'ok' as const, name: '羊宮妃那', message: '账号存在' }),
       onChanged: () => xChanged.count++,
     },
     // 微博分页 dep（生产装配形状）：只有状态快照 + 名单热生效回调；昵称解析走 weiboResolver
@@ -679,6 +679,7 @@ test('X 工具：list/upsert/delete 账号与配置读写走注册表，写路�
     id: number; account: { screenName: string; enabled: boolean };
   };
   assert.equal(created.account.screenName, 'watase_yuzuki', '归一化与面板一致');
+  assert.equal(f.db.getXAccount(created.id)!.displayName, '羊宮妃那', '显示名留空时用平台名称初始化');
   assert.equal(f.db.listXAccounts().length, 1);
 
   // 重名 409（错误消息透传到 MCP 客户端）
@@ -739,6 +740,9 @@ test('upsert_x_accounts：批量新建逐项回报，热生效只调一次', asy
   assert.equal(r.results[1]!.account!.enabled, false, 'enabled 显式值生效');
   assert.equal(r.results[1]!.account!.biliUid, '1001');
   assert.equal(r.results[0]!.verify!.kind, 'ok');
+  assert.equal(r.results[0]!.account!.screenName, 'alpha_one');
+  assert.equal(f.db.getXAccountByScreenName('alpha_one')!.displayName, 'A', '手填显示名不被平台名称覆盖');
+  assert.equal(f.db.getXAccountByScreenName('beta_two')!.displayName, '羊宮妃那', '批量新建也自动补显示名');
   assert.equal(f.db.listXAccounts().length, 2);
   assert.equal(f.xChanged.count, 1, 'N 个账号只触发一次热生效，不是逐项 onChanged');
 });

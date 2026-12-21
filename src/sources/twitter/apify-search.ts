@@ -5,7 +5,7 @@
  * 这里调 X 原生 People 搜索，直接拿到真实 profile（显示名 / 简介 / 粉丝 / 认证 / 头像）。
  * 只在调用方拿到了 Apify token 时使用；没有 token 或调用失败时由调用方回退网页路线。
  *
- * 一次调用 = 起一个 Actor run（`searchQueries` 只放一个词）→ 轮询 run 状态 →
+ * 一次调用 = 起一个 Actor run（`searchQueries` 只放一个词）→ 等待 run 完成 →
  * 读 `defaultDatasetId` 的 items。单次查询不再打 `verifyAccount`：Actor 返回的就是真实 profile。
  *
  * 契约：
@@ -284,15 +284,21 @@ export async function searchXAccountsViaApify(
   const deadline = Date.now() + runTimeoutMs;
   const timeoutError = () => new Error(`Apify People 搜索超时（${runTimeoutMs}ms 内未完成）`);
 
+  const waitForFinishSec = Math.min(60, Math.max(0, Math.floor(runTimeoutMs / 1000)));
   const startRes = await request(
-    // waitForFinish=0：立刻返回 run 句柄，等待节奏完全由本函数的轮询参数控制
-    `${base}/acts/${APIFY_PEOPLE_SEARCH_ACTOR}/runs?${tokenQuery}&waitForFinish=0`,
+    // 由 Apify 等待完成；超时仍未完成时沿用下方轮询，避免每次运行多等一个本地轮询周期
+    `${base}/acts/${APIFY_PEOPLE_SEARCH_ACTOR}/runs?${tokenQuery}&waitForFinish=${waitForFinishSec}`,
     {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({ searchQueries: [q], maxUsersPerQuery: limit }),
     },
-    { token, timeoutMs: Math.min(timeoutMs, runTimeoutMs), fetchImpl, label: 'People 搜索' },
+    {
+      token,
+      timeoutMs: Math.min(runTimeoutMs, Math.max(timeoutMs, waitForFinishSec * 1000 + 5_000)),
+      fetchImpl,
+      label: 'People 搜索',
+    },
   );
   let run = pickRun(await readJson(startRes));
   assertRunNotFailed(run, token);

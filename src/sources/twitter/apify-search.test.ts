@@ -68,8 +68,8 @@ test('searchXAccountsViaApify：POST 单条查询 + limit 夹紧，同步完成�
   const [start, items] = calls;
   assert.match(
     start!.url,
-    /\/v2\/acts\/arjun_code~x-twitter-people-search-scraper\/runs\?token=apify_api_SECRET_token_123&waitForFinish=0$/,
-    '立即返回 run 句柄，等待节奏由轮询参数控制',
+    /\/v2\/acts\/arjun_code~x-twitter-people-search-scraper\/runs\?token=apify_api_SECRET_token_123&waitForFinish=60$/,
+    '优先由 Apify 等待 run 完成，未完成再本地轮询',
   );
   assert.equal(start!.init!.method, 'POST');
   const headers = start!.init!.headers as Record<string, string>;

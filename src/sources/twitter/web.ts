@@ -22,6 +22,7 @@ export interface WebIdsResult {
   avatarUrl: string | null;
   /** 页面 `og:title` 抠出的账号显示名（`名字 (@handle) / X` 形态）；抠不到为 null */
   authorName: string | null;
+  accountNotFound: boolean;
   bytes: number;
   ms: number;
 }
@@ -79,6 +80,7 @@ export async function fetchWebTweetIds(
     ids,
     avatarUrl: parseOgImage(res.text),
     authorName: parseOgTitleName(res.text),
+    accountNotFound: /doesn'?t exist|account doesn'?t exist|このアカウントは存在しません|不存在/i.test(res.text),
     bytes: res.body.length,
     ms: Date.now() - started,
   };
@@ -122,33 +124,20 @@ export async function verifyAccount(
   if (res.ids.length > 0) {
     return { checked: true, ok: true, kind: 'ok', name: res.authorName, message: `账号存在（页面含 ${res.ids.length} 条推文）` };
   }
-  // 2026-10-29 复核：免登录 HTML 已不再内嵌 rest_id（连 elonmusk 都是 0 条），但 profile 页的
-  // og:title 仍是「名字 (@handle)」——200 + 抠到显示名就足以证明账号存在，名字还能直接种进昵称。
-  // 也意味着这条回退路线现在只能验存在性、抓不到推文（主路线仍是 Nitter RSS）。
+  // profile 页若提供「名字 (@handle)」形态的 og:title，200 + 显示名即可证明账号存在，
+  // 同时初始化昵称；只有通用页面外壳时按链路未确认处理，不把空数据当成账号不存在。
   if (res.authorName) {
     return { checked: true, ok: true, kind: 'ok', name: res.authorName, message: '账号存在（profile 页 og:title）' };
   }
-  // 免登录 HTML 的 id 列表为空：用页面文案区分「账号不存在」与「页面结构变了」
-  const proxy = parseProxyUrl(proxyUrl);
-  if (!proxy) return { checked: true, ok: false, kind: 'link', message: '未配置代理' };
-  try {
-    const page = await tunnelFetch(`https://x.com/${encodeURIComponent(user)}`, proxy, {
-      timeoutMs: opts.timeoutMs ?? 15_000,
-      maxBytes: 4 * 1024 * 1024,
-    });
-    if (page.status === 404) return { checked: true, ok: false, kind: 'not-found', message: `x.com 返回 404` };
-    if (/doesn'?t exist|account doesn'?t exist|このアカウントは存在しません|不存在/i.test(page.text)) {
-      return { checked: true, ok: false, kind: 'not-found', message: 'x.com 提示该账号不存在' };
-    }
-    return {
-      checked: true,
-      ok: false,
-      kind: 'link',
-      message: `页面没抓到推文（HTTP ${page.status}）——可能是空账号，也可能是页面结构已变`,
-    };
-  } catch (e) {
-    return { checked: true, ok: false, kind: 'link', message: describeTunnelError(e) };
+  if (res.accountNotFound) {
+    return { checked: true, ok: false, kind: 'not-found', message: 'x.com 提示该账号不存在' };
   }
+  return {
+    checked: true,
+    ok: false,
+    kind: 'link',
+    message: '页面没抓到推文（HTTP 200）——可能是空账号，也可能是页面结构已变',
+  };
 }
 
 interface SyndicationPhoto {

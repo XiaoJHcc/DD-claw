@@ -13,7 +13,7 @@
 | 微博输入建议 | `weibo.com/ajax/side/search?q=` | [实测] 匿名可用，但只有**昵称前缀**的少量建议 |
 | 微博账号搜索 | 登录 cookie 全站 `getIndex` → 匿名侧栏建议 → 精确昵称解析 | [实测] 本机登录 cookie 下 200 + cards，可命中未认证长尾账号；suggest 与 discover 有 cookie 都先走全站搜索，suggest 不补精确解析；无 cookie 时只走匿名建议 |
 | 微博精确昵称 → uid | 访客 cookie + `m.weibo.cn/n/<昵称>` 302 | [实测] 仍可用（反方向 uid→昵称已废） |
-| X 账号发现（有 Apify token） | Apify People 搜索（Actor `arjun_code~x-twitter-people-search-scraper`） | [实现] **未真机验收**；按资料计费 |
+| X 账号发现（有 Apify token） | Apify People 搜索（Actor `arjun_code~x-twitter-people-search-scraper`） | 基础查询已实测；按资料计费 |
 | X 账号发现（无 token，或 Apify 失败 / 空结果） | 网页检索挖 `x.com/<handle>` + x.com 校验 | [实测] 只能证明「handle 存在」 |
 | X 官方账号搜索 | 官方 v2 `GET /2/users/search` | [文档] 存在，但需 OAuth 2.0 **用户上下文**、按用户资料计费，**本期不接入** |
 | X 免登录站内账号搜索 | v1.1 `users/search` / `typeahead`、Nitter 搜索 | [实测] 均不可用 |
@@ -131,16 +131,16 @@ Cookie: <登录 cookie>
 - 不需要 X 账号 / cookie / 代理；Actor 内部用 X 原生 People 搜索，返回扁平化的真实 profile
   （`screen_name` / `name` / `description` / `followers_count` / `verified` / `is_blue_verified` /
   `profile_image_url` / `location` / `website_url` / `tweets_count` / `user_id`）。
-- 调用形态是**异步 run + 数据集**：`POST /v2/acts/<actor>/runs?token=…&waitForFinish=0`（一次只放一个
-  `searchQueries`，`maxUsersPerQuery=limit`）→ 轮询 `actor-runs/<id>` → 读 `defaultDatasetId` 的 items。
-  项目设定：`limit` 夹在 1–10、单请求超时 30s、整轮上限 120s、轮询间隔 2s。
+- 调用形态是**异步 run + 数据集**：`POST /v2/acts/<actor>/runs?token=…&waitForFinish=60`（一次只放一个
+  `searchQueries`，`maxUsersPerQuery=limit`）优先由 Apify 等完成；仍未完成再轮询 `actor-runs/<id>`，最后读
+  `defaultDatasetId` 的 items。项目设定：`limit` 夹在 1–10、整轮上限 120s、轮询间隔 2s。
 - 计费是 **pay per event**：`search-user-result` $0.0005 / 成功保存的资料，另加极小的 Actor start；
   `no_results` / `invalid_input` / `partial` / `request_failed` 状态记录不计资料费。
   10 条候选 ≈ $0.005。
 - 结果语义：`status='no_results'` → `[]`（确实没匹配）；`partial` / `request_failed` / run 失败 /
   超时 → 抛中文错误，由调用方回退网页路线；token 只出现在请求 URL，错误文本统一脱敏。
-- **验收状态**：只有替身单测（请求构造、轮询、状态映射、脱敏），**没有真正跑过 Actor**。本机对
-  `api.apify.com` 的可达性、真实 run 的字段/延迟/计费与失败形态都**未验收**。
+- **验收状态**：真实 Actor 基础查询已跑通，返回 handle 与显示名；一次只取 1 条资料的实测约 10s。
+  `partial` / `request_failed` 的真实形态和账单仍需复验。
 
 ### 无 token，或 Apify 失败 / 空结果：网页发现（兜底）
 
@@ -159,8 +159,9 @@ Cookie: <登录 cookie>
 url / 标题 / snippet / summary 里抠 `x.com/<handle>` 与 `@handle`（剔除 `i` / `intent` / `share` /
 `pic` 等保留路径与 `pic.twitter.com` 图片 CDN）→ 候选按命中次数排序 → 用现有 `verifyAccount`
 （免登录 HTML + 代理）逐个校验存在性，`not-found` 的候选直接丢弃。
-该 HTML 自 2026-10-29 起不再内嵌推文 id，但仍带 `og:title`（`名字 (@handle)`），校验就是靠它
-（200 + 抠到显示名 = 存在，顺带拿到显示名；404 = 不存在）。
+该 HTML 自 2026-10-29 起不再内嵌推文 id；页面若仍带 `og:title`（`名字 (@handle)`），可用
+200 + 显示名确认存在，404 确认不存在。2026-12 已观测到只剩 `<title>X</title>` 的通用外壳，此时校验归入
+链路未确认，显示名由 Apify 候选缓存补全。
 
 这条路线**只能证明「handle 存在」，证明不了「这是要找的人」**：候选要带出处片段，让模型/用户判断；
 写前询问模式下由主人最后确认。
@@ -199,5 +200,5 @@ Apify 每次 10 条候选 ≈ $0.005；网页发现的 x.com 校验不额外计�
 - B站搜索的 wbi 签名要求可能收紧；出现稳定 `-352` 时补签名而不是降级成网页抓取。
 - 微博搜索建议的匿名窗口随时可能关闭（观察 302/403 即可识别）；登录态全站搜索已实测真实 `cards`，
   失效时的降级仍需继续观察，微博随时可能再收紧（2026-09-20 已收紧 uid→昵称方向）。
-- Apify Actor 的输入 / 输出 / 计费与 `api.apify.com` 本机可达性均未实测；Actor 由第三方维护，X 改版即可能失效。
+- Apify Actor 的可达性、基础输入与输出已实测；异常形态和实际账单仍需复验。Actor 由第三方维护，X 改版即可能失效。
 - 官方 `GET /2/users/search` 的 OAuth 要求与单价以 X 官方文档为准；若日后接入，需先建立用户授权与预算控制。

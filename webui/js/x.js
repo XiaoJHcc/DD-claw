@@ -802,9 +802,20 @@ function acctCandidateText(platform, c) {
   };
 }
 
+function fillXDisplayName(candidate) {
+  const input = document.getElementById('xa-display');
+  if (input && !input.value.trim() && candidate && candidate.name) input.value = candidate.name;
+}
+
 function renderAccountSuggest(platform, rows) {
   const box = acctSuggestBox(platform);
   if (!box || sheetPlatform !== platform) return;
+  if (platform === 'twitter') {
+    const query = acctSuggestInput(platform).value.trim();
+    const handle = query.replace(/^@+/, '').toLowerCase();
+    const exact = rows.find(function (c) { return c.screenName.toLowerCase() === handle; });
+    if (exact) fillXDisplayName(exact);
+  }
   acctSuggestState.candidates[platform] = rows;
   box.innerHTML = rows.length ? rows.map(function (c, i) {
     const t = acctCandidateText(platform, c);
@@ -864,6 +875,7 @@ ACTIONS['acct-suggest-pick'] = function (el) {
     document.getElementById('ba-uid').value = c.uid || '';
   } else {
     document.getElementById('xa-name').value = c.screenName || '';
+    fillXDisplayName(c);
   }
   invalidateResolve();
   invalidateAccountSuggest();

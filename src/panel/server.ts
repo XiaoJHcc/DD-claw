@@ -526,7 +526,7 @@ async function handle(
     return;
   }
   if (deps.x && method === 'POST' && path === '/api/x/accounts') {
-    // 存在性校验与昵称种入已并入 upsert_x_account（与面板同语义）；verify 结果随响应回报
+    // 存在性校验与平台资料初始化已并入 upsert_x_account；verify 结果随响应回报
     const payload = (await callTool(deps, res, 'upsert_x_account', asBodyObject(await readJsonBody(req)), {
       rejectUnknown: true,
       map: (d) => ({ account: xAccountInfo(db, Number(d.id)), verify: d.verify }),

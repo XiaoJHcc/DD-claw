@@ -1159,11 +1159,10 @@ for (const p of store.twitterPosts) {
     if (b.ruleIds !== undefined) {
       return json(400, { error: '未知字段: ruleIds（生效范围改在规则 scope 上）' });
     }
-    // 演示的 verify 显示名（真实后端从 og:title 抠出，种进 nickname）
     const demoNames = { watase_yuzuki: '渡瀬 結月', hololive_en: 'hololive English', nhk_news: 'NHKニュース' };
     const row = {
       id: ++store.xAccountSeq, screenName, nickname: demoNames[screenName] || null,
-      displayName: b.displayName ? String(b.displayName) : null,
+      displayName: b.displayName ? String(b.displayName) : (demoNames[screenName] || null),
       biliUid: b.biliUid ? String(b.biliUid) : null, enabled: b.enabled !== false,
       lastTweetId: null, lastTweetAt: null, lastOkAt: null, avatar: null,
       fetchFailSince: null, fetchError: null, createdAt: nowSec, updatedAt: nowSec,

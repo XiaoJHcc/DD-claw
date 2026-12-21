@@ -124,12 +124,16 @@ async function insertXAccount(
   checkXBiliUidForMcp(deps, input.biliUid);
   // 存在性校验（与面板 POST /api/x/accounts 同一条）：「账号不存在」是硬错误（多半敲错了）；
   // 链路原因（代理不通 / 限流）照收——不能因为代理没开就让人加不了账号，把原因回报给调用方。
-  // verify 顺手抠到的 og:title 显示名直接种入 nickname（抠不到为 null，抓取再回写）
+  // verify 带回了平台名称时，同时初始化 nickname 与仍为空的 displayName（抓取后续回写 nickname）
   const verify = deps.x?.verify ? await deps.x.verify(input.screenName) : undefined;
   if (verify?.checked && !verify.ok && verify.kind === 'not-found') {
     throw new HttpError(400, `X 账号不存在：@${input.screenName}`);
   }
-  const id = deps.db.upsertXAccount({ ...input, nickname: verify?.name ?? null });
+  const id = deps.db.upsertXAccount({
+    ...input,
+    displayName: input.displayName ?? verify?.name ?? null,
+    nickname: verify?.name ?? null,
+  });
   return { id, account: deps.db.getXAccount(id), ...(verify ? { verify } : {}) };
 }
 
@@ -687,7 +691,7 @@ const adminTools: McpToolDef[] = [
       id: idSchema.optional(),
       screenName: z.string().optional().describe('X 账号（@ 可省）；新建必填，更新时不可改'),
       nickname: z.string().nullable().optional().describe('已退役：昵称是平台事实（校验种入 / 抓取回写），不接受手填；传入会被拒绝'),
-      displayName: z.string().nullable().optional().describe('自定义显示名（卡片优先展示；留空 = 用昵称）'),
+      displayName: z.string().nullable().optional().describe('自定义显示名（新建留空时优先用平台显示名补全）'),
       biliUid: uidSchema.nullable().optional().describe('可选关联主播 uid；null = 取消关联'),
       enabled: z.boolean().optional(),
     },
@@ -723,7 +727,7 @@ const adminTools: McpToolDef[] = [
     schema: {
       accounts: z.array(z.object({
         screenName: z.string().min(1).describe('X 账号（@ 可省）'),
-        displayName: z.string().nullable().optional().describe('自定义显示名（卡片优先展示；留空 = 用昵称）'),
+        displayName: z.string().nullable().optional().describe('自定义显示名（新建留空时优先用平台显示名补全）'),
         biliUid: uidSchema.nullable().optional().describe('可选关联主播 uid；null = 不关联'),
         enabled: z.boolean().optional().describe('是否启用（缺省 true）'),
       })).min(1).max(50).describe('要添加的账号列表，1~50 个'),

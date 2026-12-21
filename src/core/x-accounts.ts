@@ -33,7 +33,7 @@ export interface XAccount {
   /** X 的昵称（平台 display name，user.name / og:title）——平台事实：添加时 verify 种入、
    *  抓取回写，输入面（面板 / MCP）不接受手填 */
   nickname: string | null;
-  /** 自定义显示名（卡片优先展示；留空 = 用昵称，同 weibo_accounts.display_name 语义） */
+  /** 自定义显示名（卡片优先展示；新建留空时用平台名称初始化，仍为空则回退昵称） */
   displayName: string | null;
   /** 可选关联主播（引用 streamers.uid；仅展示与文案用，不参与抓取） */
   biliUid: string | null;

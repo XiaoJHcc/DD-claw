@@ -530,7 +530,7 @@ export class Db {
     // x_accounts 昵称（X 的 display name，与自定义显示名 display_name 分开；旧库的
     // display_name 全是人手填的自定义名——抓取从不写它——留在原列语义不变）
     this.ensureColumn('x_accounts', 'nickname', 'nickname TEXT');
-    // weibo_accounts 自定义显示名（卡片优先展示；留空 = 用昵称，同 x_accounts.display_name 语义）
+    // weibo_accounts 自定义显示名（卡片优先展示；留空 = 用昵称）
     this.ensureColumn('weibo_accounts', 'display_name', 'display_name TEXT');
     // 主动关闭恢复位（图文补推语义见 core/backlog.ts）：重新启用/图文开关重开时置位，
     // 恢复轮询的首轮静默归档不补推；旧库在线补列，默认 0 = 没有待消费的静默轮

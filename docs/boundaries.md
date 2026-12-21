@@ -38,7 +38,7 @@
 
 | 能力 | 接口 / 手段 | 验证 |
 |---|---|---|
-| **X 账号发现（名字 → handle）** | Apify Actor `arjun_code~x-twitter-people-search-scraper`：X 原生 People 搜索，无需 X 账号 / cookie / 代理 | [文档] 商店页记录输入输出与单价；项目只跑过替身单测，**未真机验收**。$0.0005 / 成功资料 + 极小 Actor start |
+| **X 账号发现（名字 → handle）** | Apify Actor `arjun_code~x-twitter-people-search-scraper`：X 原生 People 搜索，无需 X 账号 / cookie / 代理 | 基础查询已实测；$0.0005 / 成功资料 + 极小 Actor start，实际账单待复验 |
 
 ### 需要代理出网（境内直连不可达）
 
@@ -119,7 +119,7 @@
 | SESSDATA 有效期 | [待验证] 网传半年到一年，无官方声明；用心跳检测代替硬编码天数 |
 | Nitter 实例存活与 X 页面结构 | 公共实例随时被限速/被停止函打死；免登录 HTML 的字段随 X 改版变化（2026-09-16 实测可用） |
 | 官方 X API 的账号搜索与单价 | `GET /2/users/search` 要求 OAuth 2.0 用户上下文，User read 单价随 X 计费政策调整 |
-| Apify People Actor 的可用性与计费 | 第三方维护的 Actor，X 改版或商店调价即可能失效/变贵（2026-11 读取商店页，未真跑） |
+| Apify People Actor 的可用性与计费 | 第三方维护的 Actor，X 改版或商店调价即可能失效/变贵；基础查询已跑通，实际账单待复验 |
 | 微博登录态全站搜索 | 2026-09-20 已收紧过 uid→昵称方向；登录全站搜索可能同样被风控收紧，需按 302/`ok!==1` 识别 |
 | 本机代理的可用性 | X 全部能力都压在 `127.0.0.1:7890` 上，代理挂 = X 源全停（应做健康检查与告警） |
 
@@ -192,11 +192,11 @@
 42. **微博的匿名搜索只剩「侧栏建议」**：`weibo.com/ajax/side/search?q=`（桌面 UA + `Referer: https://weibo.com/`）返回 `data.users[]` 完整用户对象与 `data.user[]` 简表，行为是**昵称前缀补全**（人名有、长尾团体名没有，最多几条）；`m.weibo.cn/api/container/getIndex?containerid=100103type=3&q=`、`s.weibo.com/user`、`weibo.com/ajax/search/{users,all,hot,profile}` 全部 302 到登录页。所以「模糊搜微博账号」必须等登录态，不能拿空结果当「没有这个人」。[实测]
 43. **DeepSeek 检索的 `site:x.com` / `site:twitter.com` 恒为 0 条**（X 页面不进索引）：X 账号线索只能从第三方页面正文里的 `x.com/<handle>/status/...` 或 `@handle` 抠，且同一批结果会混入错号/旧号（实测同一人名同时命中正确与过期 handle）——**必须再用 x.com 存在性校验过滤**，不能把检索第一条当答案。[实测]
 44. **带过期登录 cookie 打 `m.weibo.cn/n/<昵称>` 会被踢到 `login.sina.com.cn`**，与「昵称不存在」（HTTP 200）表现不同；`resolveUid` 只把 `visitor.passport` 跳转判为访客 cookie 失效，遇到登录跳转会报「跳转目标无法识别」。清理本地过期 cookie 后同一条昵称解析仍可用（2026-10-29 实测 `羊宫妃那` → `/u/1889464875`）。[实测]
-45. **免登录 `x.com/<screen>` HTML 不再内嵌推文 id**（2026-10-29 复核）：页面仍 200（约 184KB），但 `rest_id` 出现次数为 0（`elonmusk`、`Hina_Youmiya` 均如此；2026-09-16 时同一账号有 13 个）。`og:title` 仍是「名字 (@handle)」——所以 `verifyAccount` 改成「200 + 抠到显示名 = 账号存在」，免登录回退抓推文一段实质停摆，只能依赖 Nitter RSS 或 syndication `timeline-profile`（抽样 + 限流）。[实测]
+45. **免登录 `x.com/<screen>` HTML 不能稳定提供账号资料**：2026-10-29 起页面不再内嵌推文 `rest_id`；2026-12 复核 `elonmusk` / `Hina_Youmiya` 时只返回 `<title>X</title>` 的通用外壳，没有 `og:title`。`verifyAccount` 只在 200 + 抠到显示名时确认存在，通用外壳归入链路未确认；显示名优先复用 Apify 的真实 profile。免登录回退抓推文只能依赖 Nitter RSS 或 syndication `timeline-profile`（抽样 + 限流）。[实测]
 
 以下来自账号发现链路（2026-11-03 代码核查；未发真实请求的部分只算实现，不算实测）：
 
 46. **X 官方账号搜索存在，但要求用户上下文**：`GET /2/users/search` 需要 OAuth 2.0 **用户授权 token**（app-only Bearer 不够），按 User read $0.010 / 资料计费，单次最多 1,000 条。它与已 404 的免登录 v1.1 `users/search` 是两回事——「X 没有免登录账号搜索」成立，「X 没有官方账号搜索」不成立。本项目未接用户 OAuth，本期不接入。[文档]
-47. **Apify People 搜索是异步 run + Dataset，不是一次 HTTP**：`POST /v2/acts/<actor>/runs?token=…&waitForFinish=0` → 轮询 `actor-runs/<id>` → 读 `defaultDatasetId/items`；`no_results` 是空结果，`partial` / `request_failed` / `TIMED-OUT` 是失败，不能当空。token 在 query 里，错误文本必须同时抹掉原文与 URL 编码形态。项目一次只放一个词、`maxUsersPerQuery` ≤10、整轮 120s。[实现 + 单测，**未真跑 Actor**]
+47. **Apify People 搜索是异步 run + Dataset，不是一次 HTTP**：`POST /v2/acts/<actor>/runs?token=…&waitForFinish=60` 优先由 Apify 等完成，未完成再轮询 `actor-runs/<id>` → 读 `defaultDatasetId/items`；`no_results` 是空结果，`partial` / `request_failed` / `TIMED-OUT` 是失败，不能当空。token 在 query 里，错误文本必须同时抹掉原文与 URL 编码形态。项目一次只放一个词、`maxUsersPerQuery` ≤10、整轮 120s。[实现 + 单测；真实 Actor 基础查询已跑通]
 48. **微博登录态全站用户搜索**走 `m.weibo.cn/api/container/getIndex?containerid=100103type=3&q=…&page_type=searchall`（移动 UA + `Referer: https://m.weibo.cn/` + 登录 cookie）；用户对象嵌在 `cards` / `card_group` 里，要递归收集。`ok!==1`、302、403、非 JSON 都应判「登录失效 / 被风控」并降级，不能返回空数组冒充「没搜到」。suggest 与 discover 有登录 cookie 时都先走它，空结果或失败再回落匿名建议；suggest 不跑精确解析。`user.id` 是数字且常无 `idstr`，`followers_count` 是字符串或缺失。[实现 + 单测；本机真实登录 cookie 已实测 200 + cards，登录失效（302）降级只经桩测试]
 49. **搜索凭据的写面与脱敏**：`search_key` 与 `apify_key` 各只有一把，经注册表工具 `set_search_key` / `set_apify_key` 写入；审计日志把 `value` 打成 `***`，撤销快照不落明文、撤销语义是「清空并要求重填」，早期明文记录由启动迁移清理。Token 不进日志、不进错误文本，也不出现在快照的 from/to 里。[实现]

@@ -2656,10 +2656,11 @@ test('/api/x/accounts：空名单 / 新增成功（含校验回报）/ 重名 40
 
   const created = await api(base, '/api/x/accounts', 'POST', { screenName: '@Watase_Yuzuki' });
   assert.equal(created.status, 200);
-  const acc = created.json.account as { id: number; screenName: string; nickname: string | null; enabled: boolean };
+  const acc = created.json.account as { id: number; screenName: string; nickname: string | null; displayName: string | null; enabled: boolean };
   assert.equal(acc.screenName, 'watase_yuzuki', 'screen name 归一化（去 @ 转小写）');
   assert.equal(acc.enabled, true, '新增默认启用');
   assert.equal(acc.nickname, '渡瀬 結月', '昵称由 verify 顺手种入（og:title 显示名，平台事实不收手填）');
+  assert.equal(acc.displayName, '渡瀬 結月', '显示名留空时用平台名称初始化');
   assert.equal((created.json.verify as { ok: boolean }).ok, true, '回报校验结果');
   assert.deepEqual(calls, ['saved'], '新增触发一次热生效回调');
 

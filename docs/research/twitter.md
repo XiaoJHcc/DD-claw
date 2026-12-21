@@ -117,11 +117,10 @@ function connectTunnel(proxy, host, port = 443) {
 
 → **免登录 HTML 拿到的是账号的最新推文**，不是过期样本。
 
-> **2026-10-29 复核：该路线已失效。** 代理换节点后在本机重测 `@Watase_Yuzuki` / `@Hina_Youmiya` / `@elonmusk`：
-> 页面仍是 `200`（约 184KB），但 `rest_id:"<数字>"` 出现次数均为 **0**（2026-09-16 同账号能抠到 13 个），
-> 即免登录 HTML 不再内嵌推文 id。`og:title` 仍是「名字 (@handle)」，所以这段 HTML 现在只剩
-> **账号存在性校验**价值（`web.ts` 的 `verifyAccount` 已改用它），抓推文只能靠 Nitter RSS
-> 或 syndication 的 `timeline-profile`（抽样 + 限流）。
+> **2026-10-29 复核：该路线已失效。** 页面仍是 `200`，但 `rest_id` 出现次数均为 **0**，
+> 即免登录 HTML 不再内嵌推文 id。2026-12 复核时部分账号只返回 `<title>X</title>` 的通用外壳，
+> 连 `og:title` 也没有；`verifyAccount` 只在仍能抠到显示名时确认存在，其余归入链路未确认。
+> 抓推文只能靠 Nitter RSS 或 syndication 的 `timeline-profile`（抽样 + 限流）。
 
 局限：
 - 只有 ~5–13 条（含置顶），**两次轮询之间发超过这个数的账号会漏推**；
@@ -194,13 +193,13 @@ function connectTunnel(proxy, host, port = 443) {
 
 **官方 v2 `GET /2/users/search`** [文档，2026-11 复核]：需要 OAuth 2.0 **用户上下文**（app-only Bearer 不够），单次最多 1,000 条，按 **User read $0.010 / 资料**计费。本项目**不接入**——没有 X 用户授权流程，为模糊名字候选维护用户 token 与逐资料计费不划算。免登录 v1.1 的 `users/search` / `search/typeahead` 已 404 [实测 2026-10-29]，两者不能混为一谈。
 
-**Apify People 搜索（有 `apify_key` 时首选）** [实现，未真机验收]：Actor
+**Apify People 搜索（有 `apify_key` 时首选）** [基础调用已实测]：Actor
 [`arjun_code~x-twitter-people-search-scraper`](https://apify.com/arjun_code/x-twitter-people-search-scraper)，
 不需要 X 账号 / cookie / 代理；异步 run + Dataset，返回真实 profile（显示名 / 简介 / 粉丝 / 认证 /
 头像 / 位置 / 网站 / 累计发帖）。项目一次只查一个词、`maxUsersPerQuery` ≤10、整轮上限 120s；
 `no_results` 当空结果，`partial` / `request_failed` / 超时当失败并回退网页发现；token 只在请求 URL 里，
-错误文本统一脱敏。计费 $0.0005 / 成功资料（10 条 ≈$0.005）。**只跑过替身单测，没有真跑过 Actor**——
-`api.apify.com` 在本机的可达性、真实字段、延迟与计费都未验收。
+错误文本统一脱敏。计费 $0.0005 / 成功资料（10 条 ≈$0.005）。真实 Actor 基础查询已跑通，
+一次只取 1 条资料约 10s；异常形态与实际账单仍需复验。
 
 **网页发现（无 token，或 Apify 失败/空结果）** [实测 2026-10-29]：DeepSeek 检索挖 `x.com/<handle>`
 + `verifyAccount` 校验存在性，详见 [web-search.md](web-search.md)。只能证明 handle 存在，证明不了是本人。
@@ -238,7 +237,7 @@ function connectTunnel(proxy, host, port = 443) {
 4. `tweet-result` 的 `token` 任意值是否长期有效。
 5. 免登录路线在**长期运行**下是否被 challenge / 逐步收紧（本次全部实测都经由同一个代理出口 IP）。
 6. 各第三方 API 的 media 字段逐字段确认、以及 RapidAPI 类服务在境内的可达性。
-7. Apify People 搜索的**真实 Actor 运行**：`api.apify.com` 本机可达性、run 延迟与超时、真实字段名、`partial` / `request_failed` 形态、实际计费；未验收前它只算「实现了」。
+7. Apify People 搜索的**异常路径与账单复验**：基础查询已跑通，仍需确认 `partial` / `request_failed` 的真实形态与实际计费。
 8. 官方 `GET /2/users/search` 的 OAuth 2.0 用户授权流程与 User read 账单口径（接入前才需要）。
 
 ## 8. 风险定位
@@ -252,7 +251,7 @@ function connectTunnel(proxy, host, port = 443) {
 - 本页所有 [实测] 结论：2026-09-16 由本机经 `127.0.0.1:7890` 代理对 x.com / cdn.syndication.twimg.com / api.x.com / Nitter 实例发出的真实请求（CONNECT 隧道 + TLS，记录返回码、字节数、字段）。
 - 官方 API 文档源仓库：<https://github.com/xdevplatform/docs>（`x-api/getting-started/pricing.mdx`、`changelog.mdx`、`x-api/posts/timelines/integrate.mdx`）
 - 官方账号搜索：<https://docs.x.com/x-api/users/search-users>（OAuth 2.0 用户上下文、User read 计费；2026-11 由第三方文档与计费口径交叉核对，未亲测）
-- Apify People 搜索：<https://apify.com/arjun_code/x-twitter-people-search-scraper>（输入、输出字段与 pay-per-event 单价；2026-11 读取商店页，未真跑）
+- Apify People 搜索：<https://apify.com/arjun_code/x-twitter-people-search-scraper>（输入、输出字段与 pay-per-event 单价；2026-12 基础查询实测）
 - Nitter：<https://github.com/zedeus/nitter>（README、`src/routes/rss.nim`、`nitter.example.conf`）、实例 wiki <https://github.com/zedeus/nitter/wiki/Instances>、社区名单 <https://codeberg.org/mv12star/shitter/wiki/Instances>、健康页 <https://status.d420.de/>
 - 停止函报道：<https://itsfoss.com/news/nitter-returns-after-legal-troubles/>、<https://techcrunch.com/2026/08/25/x-sends-cease-and-desist-to-open-source-project-nitter-over-alleged-scraping/>
 - 抓取库：<https://github.com/vladkens/twscrape>、<https://github.com/the-convocation/twitter-scraper>
