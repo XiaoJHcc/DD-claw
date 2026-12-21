@@ -34,6 +34,7 @@ import { setChatWriteMode, type ChatWriteMode } from '../agent/system-prompt.js'
 import { X_INTERVAL_MAX, X_INTERVAL_MIN } from '../core/x-config.js';
 import { getRuntimeConfig, saveRuntimeConfig, NUM_SPECS, BOOL_SPECS } from '../core/runtime-config.js';
 import { hasLlmProvider, isLlmEnabled, llmKeySetting, setChatProvider, setLlmEnabled } from '../analysis/providers.js';
+import { probeLlmCapabilities } from '../analysis/provider-test.js';
 import {
   dbDecisionKeysOf, decisionKeySetting, decisionNeedsAuth, isDecisionEnabled, setDecisionEnabled,
 } from '../analysis/decision-providers.js';
@@ -1183,7 +1184,7 @@ const adminTools: McpToolDef[] = [
   },
   {
     name: 'test_llm_provider',
-    description: '测试某个 LLM provider：绕过熔断发一个最小 ping，返回毫秒耗时；失败照常计入熔断统计（与面板「测试」按钮同一语义）',
+    description: '检测某个 LLM provider：自动验证 schema / object / none，校验分类与翻译所需字段并推荐最高可用档；绕过熔断且不改熔断计数',
     schema: { id: z.string().min(1) },
     role: 'admin',
     write: true,
@@ -1195,10 +1196,8 @@ const adminTools: McpToolDef[] = [
       if (status === null) throw new HttpError(404, 'provider 不存在');
       if (status.startsWith('缺 key')) throw new HttpError(400, '缺 key，请先填写');
       try {
-        const ms = await router.ping(id);
-        return { ok: true, ms };
+        return await probeLlmCapabilities(router, id);
       } catch (e) {
-        // 同 REST 的 502：错误信息只含 HTTP 状态/对端响应摘要，不含 key
         throw new HttpError(502, e instanceof Error ? e.message : String(e));
       }
     },

@@ -1712,11 +1712,20 @@ test('PUT /api/llm/keys：provider 不存在 404；非法 value 400；中文逗�
   assert.deepEqual(cn.json.key, { source: 'panel', count: 2, value: 'sk-a,sk-b' }, '落库归一成英文逗号');
 });
 
-test('POST /api/llm/providers/:id/test：真实 ping 判断能不能用', async (t) => {
-  const okFetch: FetchLike = async () => new Response(
-    JSON.stringify({ choices: [{ message: { content: '{"pong":true}' } }] }),
-    { status: 200, headers: { 'Content-Type': 'application/json' } },
-  );
+test('POST /api/llm/providers/:id/test：真实分类与翻译任务校验判断能不能用', async (t) => {
+  const okFetch: FetchLike = async (_url, init) => {
+    const body = JSON.parse(String(init.body)) as { response_format?: { json_schema?: { name?: string } } };
+    const content = body.response_format?.json_schema?.name === 'classify'
+      ? JSON.stringify({
+        results: [{ id: 1, match: true, evidence: 'ok' }, { id: 2, match: false, evidence: 'ok' }],
+        primary: { id: 1, evidence: 'ok' },
+      })
+      : JSON.stringify({ translation: '你好' });
+    return new Response(
+      JSON.stringify({ choices: [{ message: { content } }] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  };
   const { base } = await setup(t, { llm: { config: LLM_CFG }, llmFetch: okFetch });
 
   assert.equal((await api(base, '/api/llm/providers/nope/test', 'POST')).status, 404, '不存在 404');
@@ -1727,6 +1736,7 @@ test('POST /api/llm/providers/:id/test：真实 ping 判断能不能用', async 
   const ok = await api(base, '/api/llm/providers/ds/test', 'POST');
   assert.equal(ok.status, 200);
   assert.equal(ok.json.ok, true);
+  assert.equal(ok.json.recommendedMode, 'schema');
   assert.equal(typeof ok.json.ms, 'number');
 });
 

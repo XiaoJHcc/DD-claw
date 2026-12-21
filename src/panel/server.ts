@@ -838,7 +838,7 @@ async function handle(
       sendJson(res, 200, r.data);
       return;
     }
-    // ping 失败的老契约形状：502 { ok:false, error }（不是 4xx 业务错；key 只在请求头，不进错误信息）
+    // 网络 / 鉴权等致命错误：502 { ok:false, error }；结构不符由各档检测报告显示
     if (r.status === 502) {
       sendJson(res, 502, { ok: false, error: r.error });
       return;

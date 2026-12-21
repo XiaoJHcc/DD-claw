@@ -7,7 +7,7 @@
 ## 长期不变量
 
 - **LLM 即任务**：zod schema 进、JSON 出，任务层只描述 prompt 与解析；换模型只动 `providers.ts`。
-- **内容判定与生成任务一律过 `queue.ts`**（`submit` 与 `run` 共用同一条并发闸门）：轮询循环与推送链路不得直调 provider。例外只有两类显式路径：面板 / CLI 的诊断 `ping`，以及 agent 对话回路（那是交互，不是后台内容分析）。
+- **内容判定与生成任务一律过 `queue.ts`**（`submit` 与 `run` 共用同一条并发闸门）：轮询循环与推送链路不得直调 provider。例外只有两类显式路径：面板 / CLI 的诊断探测，以及 agent 对话回路（那是交互，不是后台内容分析）。
 - **分工固定**：LLM 只做**内容分类**（「这是什么内容」），不做偏好解释。「推给谁、推什么」永远由人填的 `push_rules` 决定；分类口径（提示词 + 确定性条件组）也是人填的。
 - **判定口径两模式**：`judgeMode=simple` 用 `llmPrompt` 一句定义；`judgeMode=precise` 用 `judgeConditions` 逐条原子条件，语义是 `(正向1 OR 正向2 …) AND NOT (负向1 OR 负向2 …)`——正向任一可靠成立即可支持（可综合多条弱证据），负向任一明确成立即否决且优先。**没有口径的分类永远只走确定性条件**（simple 看判定描述是否为空，precise 看有没有启用的正向条件）；精确模式**绝不回退** `llmPrompt`。两套数据双份保留，切模式只改读哪一份；`condMode` 与确定性条件组与模式无关。
 - **判定语义**：有口径的分类走判决链（`rule` 参与时确定性先跑 → 模型档按序：决策模型 → LLM）。每档只收到仍未定案的分类，**每档跑出的结论全部落库**、生效结论由 `effective` 标出；模型档定案即权威，**判否不回看该分类的确定性条件**，模型档都不可用且 `rule` 参与时才由确定性定案。决策档的灰区、以及「带图内容只被纯文本供应商回答」的结论照常落库但不定案。
@@ -36,6 +36,7 @@
 - `queue.ts` — 分析队列：并发 2 的信号量与通用 `run()` 入口（图文翻译等非分类任务同走这条路）。
 - `endpoint.ts` — provider 端点拼装（LLM 与决策模型共用）：Base URL 的末尾斜杠 / 版本段 / 误贴整条端点三种写法归一，版本段缺省按协议表补默认 `v1`。
 - `providers.ts` — LLM provider 层与 `LlmRouter`：路由推导、双协议、结构化输出三档、可重试失败就地重试、熔断、多 key 池、point-named 严格路由、工具对话与 JSON 模拟降级；`createLlmRouter` 装配入口与 settings 读写 helper。
+- `provider-test.ts` — 面板能力检测：指定 provider 自动验证 schema / object / none，复用生产多分类 + 主分类与 X 翻译任务及解析器推荐最高可用档；绕过熔断且不改运行时计数。
 - `decision-providers.ts` — 决策模型 provider 层：System One（`state + questions + assets` → typed answers）线格式、协议分派、最小探活、settings 名单 / 独立 key 前缀 / 总开关。
 - `decision-router.ts` — 决策路由：候选顺序（含图时 vision 优先）、未就绪跳过、失败换下一个、可重试失败就地重试、连续失败熔断、key 池轮换、`DecisionUnavailableError`；`createDecisionRouter` 装配入口。与 `LlmRouter` 不共享任何运行时状态。
 - `tasks/classify.ts` — 单次批量分类任务：直播与图文各自的 system / user 文本（simple 一句判定描述 / precise 正负条件分块，带稳定 id 与「负向否决优先」规则）、JSON schema（结论 + 主分类）、结果解析（完整性、id 唯一、主分类 id 必须在选项集内或 0「其他」）；`criteriaText` 是单选口径的唯一写法。

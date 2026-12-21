@@ -86,6 +86,7 @@ export interface LlmRequest {
 }
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
+export type StructuredOutputMode = LlmProviderConfig['structuredOutput'];
 
 /** key 解析器：按 provider 定义给出 key 池 */
 export type SpecKeysOf = (spec: LlmProviderConfig) => string[];
@@ -256,13 +257,13 @@ export class OpenAiProvider {
    * 可重试失败（retryable）就地重试 MAX_RETRIES 次（间隔 retryBackoffMs，每次重试
    * 自然轮换池内下一个 key），重试耗尽才抛出——上层 recordFailure 计的是「真失败」。
    */
-  async complete(req: LlmRequest): Promise<unknown> {
+  async complete(req: LlmRequest, structuredOutput = this.spec.structuredOutput): Promise<unknown> {
     const backoff = this.opts.retryBackoffMs ?? [1_000, 3_000];
     for (let attempt = 0; ; attempt++) {
       try {
         const content = this.spec.api === 'responses'
-          ? await this.callResponses(req)
-          : await this.callChatCompletions(req);
+          ? await this.callResponses(req, structuredOutput)
+          : await this.callChatCompletions(req, structuredOutput);
         try {
           // structuredOutput=none 的端点可能把 JSON 包在 ```json 围栏里，剥掉兜底
           return JSON.parse(stripCodeFence(content));
@@ -358,14 +359,17 @@ export class OpenAiProvider {
     };
   }
 
-  private async callChatCompletions(req: LlmRequest): Promise<string> {
+  private async callChatCompletions(
+    req: LlmRequest,
+    structuredOutput = this.spec.structuredOutput,
+  ): Promise<string> {
     const body: Record<string, unknown> = {
       model: this.spec.model,
       messages: req.messages,
     };
     if (req.maxTokens !== undefined) body.max_tokens = req.maxTokens;
     if (req.temperature !== undefined) body.temperature = req.temperature;
-    if (this.spec.structuredOutput === 'schema' && req.jsonSchema) {
+    if (structuredOutput === 'schema' && req.jsonSchema) {
       body.response_format = {
         type: 'json_schema',
         json_schema: {
@@ -374,7 +378,7 @@ export class OpenAiProvider {
           strict: req.jsonSchema.strict ?? true,
         },
       };
-    } else if (this.spec.structuredOutput !== 'none') {
+    } else if (structuredOutput !== 'none') {
       body.response_format = { type: 'json_object' };
     }
 
@@ -393,7 +397,10 @@ export class OpenAiProvider {
    * system 消息合并进 instructions；内容部件换算成 input_text / input_image；
    * 结构化输出走 text.format；正文取 output_text 便捷字段，缺了再从 output 里找
    */
-  private async callResponses(req: LlmRequest): Promise<string> {
+  private async callResponses(
+    req: LlmRequest,
+    structuredOutput = this.spec.structuredOutput,
+  ): Promise<string> {
     const instructions = req.messages
       .filter((m) => m.role === 'system')
       .map(messageText)
@@ -407,7 +414,7 @@ export class OpenAiProvider {
     if (instructions) body.instructions = instructions;
     if (req.maxTokens !== undefined) body.max_output_tokens = req.maxTokens;
     if (req.temperature !== undefined) body.temperature = req.temperature;
-    if (this.spec.structuredOutput === 'schema' && req.jsonSchema) {
+    if (structuredOutput === 'schema' && req.jsonSchema) {
       body.text = {
         format: {
           type: 'json_schema',
@@ -416,7 +423,7 @@ export class OpenAiProvider {
           strict: req.jsonSchema.strict ?? true,
         },
       };
-    } else if (this.spec.structuredOutput !== 'none') {
+    } else if (structuredOutput !== 'none') {
       body.text = { format: { type: 'json_object' } };
     }
 
@@ -624,25 +631,20 @@ export class LlmRouter {
   }
 
   /**
-   * 面板「测试」按钮：绕过熔断对该 provider 发一个最小 ping，返回毫秒耗时。
-   * 失败照常计入熔断统计（ping 不通 = 端点确实有问题）。key 绝不进错误信息。
+   * 面板能力检测：指定 provider 与结构化输出模式，绕过熔断且不改运行时熔断计数。
+   * 任务解析器与正常调用共用，避免「能返回 JSON」被误报成「字段结构可用」。
    */
-  async ping(id: string): Promise<number> {
+  async probe<T>(
+    id: string,
+    req: LlmRequest,
+    structuredOutput: StructuredOutputMode,
+    parse?: (raw: unknown) => T,
+  ): Promise<T> {
     const p = this.byId.get(id);
     if (!p) throw new ProviderCallError(`provider 不存在: ${id}`);
     if (p.keyMissing) throw new ProviderCallError('缺 key，请先填写');
-    const t0 = Date.now();
-    try {
-      await p.complete({
-        messages: [{ role: 'user', content: '只回复这个 JSON：{"pong": true}' }],
-        maxTokens: 64,
-      });
-      p.recordSuccess();
-      return Date.now() - t0;
-    } catch (e) {
-      p.recordFailure(e);
-      throw e;
-    }
+    const raw = await p.complete(req, structuredOutput);
+    return parse ? parse(raw) : raw as T;
   }
 
   /** probe / 面板用：所有 provider 的可用状态（不含 key） */

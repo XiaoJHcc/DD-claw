@@ -280,7 +280,7 @@ const INVENTORY: InventoryEntry[] = [
   {
     method: 'POST', path: String.raw`^\/api\/llm\/providers\/([^/]+)\/test$`, label: 'POST /api/llm/providers/:name/test',
     coverage: 'registry', tool: 'test_llm_provider', toolStatus: 'exists', exposeToAgent: false,
-    reason: '网络探测 + 失败计熔断，非 DB 写 → 不暴露给 agent',
+    reason: '网络能力探测（不改运行时熔断），非 DB 写 → 不暴露给 agent',
   },
   {
     method: 'POST', path: String.raw`^\/api\/decision\/providers\/([^/]+)\/test$`,

@@ -18,7 +18,7 @@ function llmRowHtml(p) {
     '</span>' +
     `<span class="row-sub">${esc(p.model || p.baseURL || '')}</span></span>` +
     '<span class="row-end">' +
-    iconBtn('test-llm', 'bolt', '测试') +
+    iconBtn('test-llm', 'bolt', '能力检测') +
     iconBtn('edit-llm', 'pencil', '编辑') +
     iconBtn('del-llm', 'trash', '删除', true) +
     '</span></div>';
@@ -53,11 +53,57 @@ function llmById(id) {
   return null;
 }
 
+function llmModeLabel(mode) {
+  return { schema: 'schema（严格字段）', object: 'object（仅 JSON）', none: 'none（提示词约束）' }[mode] || mode;
+}
+
+function openLlmCapabilitySheet(id, report) {
+  const p = llmById(id);
+  const current = p ? (p.structuredOutput || 'schema') : 'schema';
+  const recommended = report.recommendedMode;
+  const summary = recommended
+    ? (recommended === current ? '当前配置可用' : '推荐使用 ' + llmModeLabel(recommended))
+    : '三种模式均未通过字段校验';
+  const rows = (report.attempts || []).map(function (attempt) {
+    const failedStage = attempt.stage === 'classification' ? '分类' : attempt.stage === 'translation' ? '翻译' : '';
+    return '<div class="audit-row"><p><strong>' + esc(llmModeLabel(attempt.mode)) + '</strong> · ' +
+      '<span class="tag ' + (attempt.ok ? 'tag-mint' : 'tag-gray') + '">' +
+      (attempt.ok ? '通过' : failedStage + '未通过') + '</span> · ' +
+      esc(attempt.ms) + 'ms</p>' +
+      (attempt.error ? '<p class="audit-warning">' + esc(attempt.error) + '</p>' : '') + '</div>';
+  }).join('');
+  openSheet('供应商能力检测',
+    '<div class="audit-section"><h3>' + esc(p ? p.name : id) + '</h3><p><strong>' + esc(summary) + '</strong> · 总耗时 ' +
+      esc(report.ms) + 'ms</p>' + rows + '</div>',
+    1,
+    '<button class="btn btn-line" data-action="close-sheet" data-level="1">关闭</button>' +
+    (recommended && recommended !== current
+      ? '<button class="btn btn-primary" data-action="apply-llm-capability" data-id="' + esc(id) +
+        '" data-mode="' + esc(recommended) + '">采用 ' + esc(llmModeLabel(recommended)) + '</button>'
+      : ''));
+}
+
 ACTIONS['test-llm'] = function (el) {
   const id = el.closest('.row').getAttribute('data-sid');
+  el.disabled = true;
   api('/api/llm/providers/' + encodeURIComponent(id) + '/test', 'POST')
-    .then(function (j) { toast('可用（' + j.ms + 'ms）'); })
-    .catch(function (e) { toast('不可用: ' + e.message, true); });
+    .then(function (report) { openLlmCapabilitySheet(id, report); })
+    .catch(function (e) { toast('检测失败: ' + e.message, true); })
+    .finally(function () { el.disabled = false; });
+};
+
+ACTIONS['apply-llm-capability'] = function (el) {
+  const id = el.getAttribute('data-id');
+  const mode = el.getAttribute('data-mode');
+  el.disabled = true;
+  api('/api/llm/providers/' + encodeURIComponent(id), 'PUT', { structuredOutput: mode })
+    .then(function () {
+      closeSheet(1);
+      toast('已采用 ' + llmModeLabel(mode));
+      loadLlm();
+    })
+    .catch(function (e) { toast(e.message, true); })
+    .finally(function () { el.disabled = false; });
 };
 
 ACTIONS['del-llm'] = function (el) {
@@ -98,9 +144,9 @@ function openLlmSheet(id) {
     '</div>' +
     '</div>' +
     field('结构化输出', dropdownHtml('lp-so', [
-      { value: 'schema', label: 'schema（默认）' },
-      { value: 'object', label: 'object' },
-      { value: 'none', label: 'none（本地小模型）' },
+      { value: 'schema', label: 'schema（严格字段）' },
+      { value: 'object', label: 'object（仅 JSON）' },
+      { value: 'none', label: 'none（提示词约束）' },
     ], p ? (p.structuredOutput || 'schema') : 'schema')) +
     '<div class="sheet-foot"><button class="btn btn-line" data-action="close-sheet" data-level="1">取消</button>' +
     '<button class="btn btn-primary" data-action="save-llm">保存</button></div>');

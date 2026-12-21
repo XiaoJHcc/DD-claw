@@ -224,11 +224,11 @@ const postView = (p) => ({
 // 故 demo 专用补充只加在这里，绝不改 defaults.json。第二条停用 = 演示「只列 enabled」。
 store.llmProviders.push(
   {
-    name: '本地 Ollama', baseURL: 'http://127.0.0.1:11434/v1', model: 'qwen3:8b',
+    id: 'demo-ollama', name: '本地 Ollama', baseURL: 'http://127.0.0.1:11434/v1', model: 'qwen3:8b',
     vision: false, enabled: true, structuredOutput: 'none', api: 'chat-completions',
   },
   {
-    name: '智谱 GLM', baseURL: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash',
+    id: 'demo-glm', name: '智谱 GLM', baseURL: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash',
     vision: false, enabled: false, structuredOutput: 'schema', api: 'chat-completions',
   },
 );
@@ -1687,7 +1687,12 @@ for (const p of store.twitterPosts) {
   {
     const tm = path.match(/^\/api\/llm\/providers\/([^/]+)\/test$/);
     if (tm && method === 'POST') {
-      return ok({ ok: true, ms: 42 });
+      const p = store.llmProviders.find((x) => x.id === decodeURIComponent(tm[1]));
+      if (!p) return err(404, 'provider 不存在');
+      return ok({
+        ok: true, ms: 42, recommendedMode: 'schema',
+        attempts: [{ mode: 'schema', ok: true, ms: 42 }],
+      });
     }
   }
   if (path === '/api/llm/providers' && method === 'POST') {

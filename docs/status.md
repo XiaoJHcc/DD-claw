@@ -21,7 +21,7 @@
 | 直播状态与采样 | 批量 `get_status_info_by_uids`（50/片）+ `diffRoom`；轮播按未开播；`KeyframeCache` 在播定时本地缓存；进程心跳记 `service_runs` 在线区间，心跳断档（休眠/卡死/无响应）超过宽限自动切段记离线 |
 | 三类图文来源 | X（免登录路线，`x_accounts`）· 微博（`weibo_accounts`）· B站动态（`bili_accounts`，监听主播 ∪ 名单账号）；各自独立名单、运行状态与账号级故障标记，`feed_post` 只对名单账号发 |
 | 补推语义 | 三平台统一的恢复/补推判定（静默轮、未运行期间按开关与时间窗/条数封顶补推），权威定义在 `src/core/backlog.ts` |
-| LLM 接线 | text/vision 路由、熔断、多 key 池、结构化输出多档、chat-completions / responses 双协议；`completeChat` 透传 tools |
+| LLM 接线 | text/vision 路由、熔断、多 key 池、结构化输出多档、chat-completions / responses 双协议；`completeChat` 透传 tools；面板自动检测结构化输出能力并推荐可用档 |
 | 决策模型判定档 | System One 供应商名单 + 独立 key + 启停 / 排序 + `vision` 标记 + `systemone` 探活；判决链第一档（每分类 `noul` 得概率、主分类一道 `choice`，灰区不定案），独立路由 / 熔断 / key 轮换 / 超时门槛参数，与 LLM 通道隔离 |
 | 内容判定与归档 | 统一分类 + 判决链（确定性先跑、模型档按序、逐来源落库并标生效）→ `verdicts`；主分类组单选 → `primary_verdicts`（时间表展示）；判定与推送过程入 `content_audit`，面板可回看（契约见 [plan/decision-model.md](plan/decision-model.md)「二」与 [content-audit.md](content-audit.md)） |
 | 直播分类时机 | 五个时机（开播 / 开播延迟后 / 直播中定时 / 标题分区变更 / 变更延迟后）各自选规则 / 决策 / LLM 三档；`analysis/triggers.ts` 排延迟与周期，LLM 冷却按房间独立；多次判定替换当前结论并留 `live_classification_runs` 历史，时间表按鼠标时间点回看（机制见 [modules/core.md](modules/core.md)、[modules/analysis.md](modules/analysis.md)） |
@@ -41,7 +41,7 @@
 
 - **WebUI Agent / QQ 入口真机验收**：P1 验收口径 = ≥20 条本机自然语言请求（读/写/撤销/能力边界四类）、工具选择正确率 ≥90%、参数正确率 ≥90%、误写 0（「写前询问」模式下未经确认的写）、能力边界 100% 不臆造 id 或 uid。口径见 [plan/agent-access.md](plan/agent-access.md)「P1」。
 - **`completeChat` 的 responses 分支**：`function_call_output` + `call_id` 往返只有离线测试，首次接真端点时先跑一次单轮工具往返再放量。
-- **LLM 分类真机验收与调优**：真流量下看结构化输出失败率、带图请求确实携带规范化图片（直播与图文各至少一例）、内容记录逐来源回看；provider 结构化输出兼容（部分 provider 对 schema 请求返 400、由路由降级接住，需按其支持的模式单独复验）。口径见 [plan/decision-model.md](plan/decision-model.md)「五」。
+- **LLM 分类真机验收与调优**：真流量下看结构化输出失败率、带图请求确实携带规范化图片（直播与图文各至少一例）、内容记录逐来源回看；provider 先经面板能力检测采用可用档，再在真流量复验稳定性。口径见 [plan/decision-model.md](plan/decision-model.md)「五」。
 - **QQ 通道复验**：统一规则升级后未实发 QQ（当次验收本机缺机器人配置，只走了本机 toast）；下次改动推送链路时一并复验群/私聊实发。
 - **直播分类时机的真实流量表现**：延迟 / 定时 / 变更后的重判与「分类变更重推」只有离线用例，尚未在真实开播流量上验证（同理未实发 QQ）；上线后重点看定时时机的模型花费、重推频率与时间表分类历史的可读性。
 - **MaiBot 插件适配统一规则模型**：插件（独立仓库）仍按旧 `uids` 读取规则范围，需改为读 `subjectKind` / `scope` 并覆盖图文规则显示与筛选；未适配前其「规则范围显示」「按主播查删」不可信，改动也不在本仓。

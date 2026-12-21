@@ -16,7 +16,7 @@ import { listMcpTokens, saveMcpTokens, type McpTokenEntry } from '../mcp/auth.js
 import { resetMcpWriteLimiter } from '../mcp/rate-limit.js';
 import { runTool } from '../mcp/run-tool.js';
 import { allToolDefs } from '../mcp/tools.js';
-import { saveLlmProviders, listLlmProviders } from '../analysis/providers.js';
+import { saveLlmProviders, listLlmProviders, ProviderCallError } from '../analysis/providers.js';
 import { listDecisionProviders, saveDecisionProviders } from '../analysis/decision-providers.js';
 import { emptyXFeedSnapshot, getXConfig, saveXConfig } from '../core/x-config.js';
 import { emptyWeiboFeedSnapshot } from '../core/weibo-accounts.js';
@@ -92,15 +92,19 @@ async function setup(
     advanced: { onChanged: () => advancedChanged.count++ },
     llm: {
       store: { list: () => listLlmProviders(db), save: (ps) => saveLlmProviders(db, ps) },
-      // test_llm_provider 用的最小桩：状态按 settings 里的 key 推导，ping 不真实打网络
+      // test_llm_provider 用的最小桩：状态按 settings 里的 key 推导，probe 不真实打网络
       router: {
         providerStatus: (name: string) =>
           listLlmProviders(db).some((p) => p.name === name)
             ? (db.getSetting(`llm_key:${name}`) ? '正常' : '缺 key')
             : null,
-        ping: async (name: string) => {
-          if (name === 'Broken') throw new Error('connect ECONNREFUSED');
-          return 12;
+        probe: async (name: string, req: { jsonSchema?: { name: string } }, _mode: unknown, parse: (raw: unknown) => unknown) => {
+          if (name === 'Broken') throw new ProviderCallError('connect ECONNREFUSED', true);
+          if (req.jsonSchema?.name === 'classify') return parse({
+            results: [{ id: 1, match: true, evidence: 'ok' }, { id: 2, match: false, evidence: 'ok' }],
+            primary: { id: 1, evidence: 'ok' },
+          });
+          return parse({ translation: '你好' });
         },
         refreshKeys: () => {},
       } as unknown as NonNullable<PanelDeps['llm']>['router'],
@@ -1091,7 +1095,7 @@ test('test_push：走装配的测试推送链路并回传统计', async (t) => {
   assert.deepEqual(r, { ok: true, total: 2, succeeded: 2 });
 });
 
-test('test_llm_provider：404 / 缺 key / ping 成功 / ping 失败（502 口径）', async (t) => {
+test('test_llm_provider：404 / 缺 key / 能力检测成功 / 致命失败（502 口径）', async (t) => {
   const f = await setup(t, { withLlm: true });
   const adm = await mcpClient(f, ADMIN_TOKEN);
 
@@ -1099,10 +1103,14 @@ test('test_llm_provider：404 / 缺 key / ping 成功 / ping 失败（502 口径
   await assert.rejects(call(adm, 'test_llm_provider', { id: 'TestLLM' }), /缺 key/);
 
   f.db.setSetting('llm_key:TestLLM', 'sk-x');
-  const ok = (await call(adm, 'test_llm_provider', { id: 'TestLLM' })) as { ok: boolean; ms: number };
-  assert.deepEqual(ok, { ok: true, ms: 12 });
+  const ok = (await call(adm, 'test_llm_provider', { id: 'TestLLM' })) as {
+    ok: boolean; ms: number; recommendedMode: string; attempts: Array<{ mode: string; ok: boolean }>;
+  };
+  assert.equal(ok.ok, true);
+  assert.equal(ok.recommendedMode, 'schema');
+  assert.deepEqual(ok.attempts.map((a) => [a.mode, a.ok]), [['schema', true]]);
 
-  // ping 失败：错误归一为 502 口径文本（失败计熔断由 router.ping 自身保证）
+  // 网络 / 鉴权等致命失败仍归一为 502；结构不符由检测报告逐档返回
   saveLlmProviders(f.db, [
     ...listLlmProviders(f.db),
     { id: 'Broken', name: 'Broken', baseURL: 'http://127.0.0.1:3/v1', model: 'm', vision: false, keyEnvs: [], enabled: true, structuredOutput: 'schema', api: 'chat-completions' },
