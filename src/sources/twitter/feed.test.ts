@@ -1,7 +1,7 @@
 /**
  * X 时间线源行为单测（注入 fetcher，不走网络）。
- * 守的是几条纪律：首轮静默、只在插入成功时发信号、拉取失败绝不写库（保留旧数据）、
- * Nitter 挂了走回退、回退关着就不走、失败的持续记账与恢复复位。
+ * 守的是几条纪律：首轮静默、只在高于本轮游标且插入成功时发信号、晚到历史帖只归档、
+ * 拉取失败绝不写库（保留旧数据）、Nitter 挂了走回退、回退关着就不走、失败的持续记账与恢复复位。
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -113,6 +113,70 @@ test('首轮静默归档不发信号；第二轮新帖逐条 emit feed_post；�
 
   await h.src.pollOnce();
   assert.equal(h.feeds().length, 1, '同一批再轮询不会重复发（UNIQUE 去重）');
+});
+
+test('Nitter 历史样本变化：晚到的旧 id 只归档，正常轮只推高于本轮游标的帖', async (t) => {
+  let round = [tweet({ id: '300' }), tweet({ id: '200' })];
+  const h = harness({
+    rssFetcher: async () => ({ host: 'nitter.a.example', tweets: round, avatarCdn: null, bytes: 100, ms: 5 }),
+  });
+  t.after(h.cleanup);
+
+  await h.src.pollOnce();
+  assert.equal(h.account().lastTweetId, '300');
+  assert.equal(h.feeds().length, 0, '首轮静默');
+
+  round = [
+    tweet({ id: '301' }),
+    tweet({ id: '250', isRetweet: true, retweetedBy: SCREEN, author: 'd4dj_pj' }),
+    tweet({ id: '150' }),
+    ...round,
+  ];
+  await h.src.pollOnce();
+  assert.deepEqual(h.feeds().map((s) => (s.payload as { itemId: string }).itemId), ['301']);
+  assert.equal(h.posts().length, 5, '晚到的原创与转发历史帖仍完整归档');
+
+  round = [tweet({ id: '100' }), ...round];
+  await h.src.pollOnce();
+  assert.equal(h.feeds().length, 1, '第三轮再出现更老的历史帖也不发信号');
+  assert.equal(h.posts().length, 6);
+  assert.equal(h.account().lastTweetId, '301', '历史帖不让游标倒退');
+});
+
+test('重启后的缺口轮：补推只选高于已存游标的帖，窗内晚到旧帖不推', async (t) => {
+  const db = new Db(':memory:');
+  t.after(() => db.close());
+  const nowSec = Math.floor(Date.now() / 1000);
+  const initial = harness({
+    db,
+    rssFetcher: okRss([tweet({ id: '500', pubTs: nowSec - 500 })]),
+  });
+  await initial.src.pollOnce();
+  assert.equal(initial.account().lastTweetId, '500');
+  assert.equal(initial.feeds().length, 0);
+
+  db.setSetting('backlog_push_enabled', '1');
+  db.setSetting('backlog_max_age_hours', '24');
+  db.setSetting('backlog_max_per_account', '2');
+  const restarted = harness({
+    db,
+    rssFetcher: okRss([
+      tweet({ id: '450', pubTs: nowSec - 50 }),
+      tweet({ id: '502', pubTs: nowSec - 200 }),
+      tweet({ id: '499', pubTs: nowSec - 100 }),
+      tweet({ id: '501', pubTs: nowSec - 300 }),
+      tweet({ id: '500', pubTs: nowSec - 500 }),
+    ]),
+  });
+  await restarted.src.pollOnce();
+
+  assert.deepEqual(
+    restarted.feeds().map((s) => (s.payload as { itemId: string }).itemId),
+    ['501', '502'],
+    '停机后的新帖可按补推规则发送，旧游标以下的晚到历史帖只归档',
+  );
+  assert.equal(restarted.posts().length, 5);
+  assert.equal(restarted.account().lastTweetId, '502');
 });
 
 test('归档落在 posts(platform=twitter)，转发存 type=retweet，raw 带路线与轮询账号', async (t) => {

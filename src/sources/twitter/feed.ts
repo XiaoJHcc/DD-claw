@@ -294,14 +294,21 @@ export class TwitterFeedSource implements Source {
       ...(acc.fetchError !== null ? { fetchFail: null } : {}),
     });
 
+    // UNIQUE 只能识别「见过的 id」，不能识别「第一次出现但早于游标的历史帖」。
+    // Nitter 每轮返回的历史样本会变化，因此归档照全量做，信号必须再用本轮开始前的游标过滤。
+    const previousCursor = acc.lastTweetId && /^\d+$/.test(acc.lastTweetId) ? BigInt(acc.lastTweetId) : null;
+    const freshInserted = inserted.filter((i) =>
+      previousCursor === null || BigInt(posts[i]!.itemId) > previousCursor,
+    );
+
     // 轮次语义（core/backlog.ts）：resume=主动关闭恢复，一律静默；gap=本实例首轮
     // （服务未运行期间 / 新加账号），默认静默、开了补推开关才按时间窗+条数上限补推；
     // normal=新帖全推
     const kind = roundKind(acc.silentNext, firstRound);
     const backlog = kind === 'gap' ? getPostBacklogConfig(ctx.db) : null;
     const emitIdx = kind === 'resume' ? [] :
-      kind === 'normal' ? inserted :
-      backlog && backlog.enabled ? pickBacklogPush(posts, inserted, backlog, nowSec) : [];
+      kind === 'normal' ? freshInserted :
+      backlog && backlog.enabled ? pickBacklogPush(posts, freshInserted, backlog, nowSec) : [];
     for (const i of emitIdx) {
       const p = posts[i]!;
       const src = fetched.tweets[i]; // posts 与 tweets 同序（posts 就是 tweets.map 出来的）
@@ -324,11 +331,13 @@ export class TwitterFeedSource implements Source {
     if (kind === 'resume') {
       log.info(`@${screenName} 恢复轮静默归档 ${inserted.length} 条（主动关闭期间的内容不补推）`);
     } else if (kind === 'normal') {
-      if (inserted.length > 0) log.info(`@${screenName} 新推文 ${inserted.length} 条${viaNote}`);
+      if (emitIdx.length > 0) log.info(`@${screenName} 新推文 ${emitIdx.length} 条${viaNote}`);
+      const historical = inserted.length - freshInserted.length;
+      if (historical > 0) log.info(`@${screenName} ${historical} 条早于游标的历史推文仅归档${viaNote}`);
     } else if (emitIdx.length === 0) {
       log.info(`@${screenName} 首轮归档 ${inserted.length} 条（静默，不发信号）`);
     } else {
-      log.info(`@${screenName} 首轮补推 ${emitIdx.length} 条，上限外跳过 ${inserted.length - emitIdx.length} 条${viaNote}`);
+      log.info(`@${screenName} 首轮补推 ${emitIdx.length} 条，上限外跳过 ${freshInserted.length - emitIdx.length} 条${viaNote}`);
     }
 
     // 头像最后做：下载慢也不能挡 feed_post 信号。账号还没有本地头像且这轮抠到了 URL
