@@ -6,7 +6,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  decodeEntities, instancePicToCdn, parseNitterAuthorName, parseNitterAvatar, parseNitterItem, parseNitterRss,
+  decodeEntities, fetchNitterTimeline, instancePicToCdn, NITTER_RSS_HEADERS, parseNitterAuthorName,
+  parseNitterAvatar, parseNitterItem, parseNitterRss,
 } from './nitter.js';
 
 function item(opts: {
@@ -157,4 +158,25 @@ test('parseNitterAuthorName：频道头 title「显示名 / @handle」→ 显示
   assert.equal(parseNitterAuthorName(noName), null, '只有 @handle 没有显示名');
 
   assert.equal(parseNitterAuthorName(''), null);
+});
+test('fetchNitterTimeline：以 RSS 阅读器身份请求，并解析真实响应', async () => {
+  const xml = '<rss><channel>' + item({
+    title: '正文', creator: '@a', link: 'http://n/a/status/1000000000000000001#m',
+    guid: '1000000000000000001', date: 'Wed, 16 Sep 2026 01:00:00 GMT',
+  }) + '</channel></rss>';
+  let requestHeaders: Record<string, string> | undefined;
+  const result = await fetchNitterTimeline('nitter.example', 'a', 'http://127.0.0.1:7890', {
+    fetcher: async (_url, _proxy, req) => {
+      requestHeaders = req?.headers;
+      return {
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        body: Buffer.from(xml),
+        text: xml,
+      };
+    },
+  });
+  assert.deepEqual(requestHeaders, NITTER_RSS_HEADERS);
+  assert.deepEqual(result.tweets.map((t) => t.id), ['1000000000000000001']);
 });

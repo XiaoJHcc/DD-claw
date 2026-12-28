@@ -9,8 +9,8 @@ import type { Db } from './db.js';
 import { splitCsvText } from './csv.js';
 
 export const X_PROXY_DEFAULT = 'http://127.0.0.1:7890';
-/** 2026-09-16 实测可用的两个实例；实例会死，所以这是可编辑的默认值而非硬编码 */
-export const X_INSTANCES_DEFAULT = ['nitter.jaydenha.uk', 'x.n0g.xyz'];
+/** 2026-12-28 使用 RSS 阅读器 UA 实测可用；实例会死，所以这是可编辑的默认值而非硬编码 */
+export const X_INSTANCES_DEFAULT = ['nitter.netbub.com', 'ruf.st'];
 export const X_INTERVAL_DEFAULT = 300;
 export const X_INTERVAL_MIN = 120;
 export const X_INTERVAL_MAX = 86400;

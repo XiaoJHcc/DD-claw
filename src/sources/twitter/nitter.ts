@@ -17,6 +17,12 @@
 import { parseProxyUrl, tunnelFetch, describeTunnelError, TunnelError } from '../../core/proxy.js';
 import { normalizeScreenName } from '../../core/x-accounts.js';
 
+/** 公共实例会拒绝浏览器 UA 的 RSS 请求；真实抓取与连通性探测必须共用这一组头。 */
+export const NITTER_RSS_HEADERS = {
+  'User-Agent': 'FreshRSS/1.26.1 (https://freshrss.org)',
+  Accept: 'application/rss+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.1',
+};
+
 /** 失败责任归属：proxy=代理层（隧道没建成）；instance=Nitter 实例层；web=免登录 x.com 回退 */
 export type FetchScope = 'proxy' | 'instance' | 'web';
 
@@ -201,22 +207,29 @@ export interface NitterFetchResult {
   ms: number;
 }
 
+export interface NitterFetchOptions {
+  timeoutMs?: number;
+  fetcher?: typeof tunnelFetch;
+}
+
 /** 拉某个实例的 `/<screen>/rss`；非 200 或不是 RSS 都算失败（抛可读错误） */
 export async function fetchNitterTimeline(
   host: string,
   screen: string,
   proxyUrl: string,
-  opts: { timeoutMs?: number } = {},
+  opts: NitterFetchOptions = {},
 ): Promise<NitterFetchResult> {
   const started = Date.now();
   const proxy = parseProxyUrl(proxyUrl);
   if (!proxy) throw new FeedFetchError('proxy', '未配置代理，无法访问 Nitter 实例');
   const user = normalizeScreenName(screen);
+  const fetcher = opts.fetcher ?? tunnelFetch;
   let res;
   try {
-    res = await tunnelFetch(`https://${host}/${encodeURIComponent(user)}/rss`, proxy, {
+    res = await fetcher(`https://${host}/${encodeURIComponent(user)}/rss`, proxy, {
       timeoutMs: opts.timeoutMs ?? 20_000,
       maxBytes: 4 * 1024 * 1024,
+      headers: NITTER_RSS_HEADERS,
     });
   } catch (e) {
     throw new FeedFetchError(scopeOfTunnelError(e, 'instance'), `${host} 请求失败：${describeTunnelError(e)}`);
@@ -244,7 +257,7 @@ export async function fetchFromAnyInstance(
   hosts: string[],
   screen: string,
   proxyUrl: string,
-  opts: { timeoutMs?: number } = {},
+  opts: NitterFetchOptions = {},
 ): Promise<NitterFetchResult> {
   if (hosts.length === 0) throw new FeedFetchError('instance', '没有配置任何 Nitter 实例');
   const reasons: string[] = [];

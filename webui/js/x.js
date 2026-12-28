@@ -263,7 +263,7 @@ ACTIONS['open-x-settings'] = function () {
       `<input class="inp" id="xs-proxy" data-input="x-test-dirty" placeholder="http://127.0.0.1:7890（留空 = 不用代理）" value="${esc(cfg.proxyUrl || '')}">` +
       iconBtn('test-x-proxy', 'bolt', '测试代理') + '</div>') +
     field('Nitter 实例（中英文逗号分隔）', '<div class="field-inline">' +
-      `<input class="inp" id="xs-inst" data-input="x-test-dirty" placeholder="nitter.jaydenha.uk,x.n0g.xyz" value="${esc((cfg.instances || []).join(','))}">` +
+      `<input class="inp" id="xs-inst" data-input="x-test-dirty" placeholder="nitter.netbub.com,ruf.st" value="${esc((cfg.instances || []).join(','))}">` +
       iconBtn('test-x-instances', 'bolt', '测试实例') + '</div>') +
     field('抓取间隔（秒，120~86400）', `<input class="inp" type="number" id="xs-interval" value="${esc(String(cfg.intervalSec || 300))}">`) +
     field('回退路线', '<div class="field-inline">' +

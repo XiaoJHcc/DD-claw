@@ -2658,7 +2658,7 @@ test('/api/x：GET 返回默认配置且不打网络；PUT 落 settings 并回�
   assert.equal(config.proxyUrl, 'http://127.0.0.1:7890', '默认代理');
   assert.equal(config.intervalSec, 300);
   assert.equal(config.fallbackHtml, true);
-  assert.deepEqual(config.instances, ['nitter.jaydenha.uk', 'x.n0g.xyz']);
+  assert.deepEqual(config.instances, ['nitter.netbub.com', 'ruf.st']);
   assert.deepEqual(calls, [], 'GET 不得触发任何探测');
 
   const put = await api(base, '/api/x', 'PUT', {

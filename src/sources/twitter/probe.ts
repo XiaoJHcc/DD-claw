@@ -12,6 +12,7 @@
 import { mapLimit } from '../../core/concurrency.js';
 import { parseInstanceList, parseProxyUrl, tunnelFetch, TunnelError, describeTunnelError } from '../../core/proxy.js';
 import { normalizeScreenName } from '../../core/x-accounts.js';
+import { NITTER_RSS_HEADERS } from './nitter.js';
 import { parseWebTweetIds } from './web.js';
 
 /** 探测用的代理可达性目标：极小、稳定、无风控语义 */
@@ -88,12 +89,12 @@ async function fetchWithRetry(
   timeoutMs: number,
 ): Promise<Awaited<ReturnType<typeof tunnelFetch>>> {
   try {
-    return await tunnelFetch(url, proxy, { timeoutMs, maxBytes: 1024 * 1024 });
+    return await tunnelFetch(url, proxy, { timeoutMs, maxBytes: 1024 * 1024, headers: NITTER_RSS_HEADERS });
   } catch (e) {
     if (!isTransient(e)) throw e;
     await new Promise((r) => setTimeout(r, 800));
     try {
-      return await tunnelFetch(url, proxy, { timeoutMs, maxBytes: 1024 * 1024 });
+      return await tunnelFetch(url, proxy, { timeoutMs, maxBytes: 1024 * 1024, headers: NITTER_RSS_HEADERS });
     } catch (e2) {
       throw new TunnelError(
         e2 instanceof TunnelError ? e2.kind : 'truncated',
